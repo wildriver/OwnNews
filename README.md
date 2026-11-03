@@ -302,3 +302,6 @@ App Store 申請用の資料（メタデータ・審査ノート・スクリー�
 ## 10. Disclaimer
 
 This project is a research prototype. AIによる解析結果の正確性は保証されません。各ニュースソースの利用規約を遵守してください。
+
+
+[![Support me on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/rkwytk)
