@@ -1,10 +1,10 @@
 import SwiftUI
 import UserNotifications
 
-// OwnNews iOSラッパー。
-// Webアプリ（ownnews-web.pages.dev）をWKWebViewで表示し、
-// プッシュ通知だけネイティブ（APNs）で受ける。
-// Web Push(VAPID)はWKWebViewでは動かないため、通知経路はAPNs一本に寄せる。
+// OwnNews iOS/iPadOS ユニバーサルラッパー。
+// Webアプリ（ownnews-web.pages.dev）を単一WKWebViewで表示し、
+// 外部元記事のみ2枚目WKWebView / SFSafariViewControllerで開く。
+// プッシュ通知はネイティブ（APNs / 定時ローカル通知）で受ける。
 
 @main
 struct OwnNewsApp: App {
@@ -15,6 +15,11 @@ struct OwnNewsApp: App {
             // 上部セーフエリアは尊重する（Webページの固定ヘッダーが
             // ステータスバー/Dynamic Islandと重ならないように）。下はWebView側で処理
             ContentView()
+                .onOpenURL { url in
+                    if let webURL = AppConfig.callbackWebURL(from: url) {
+                        NotificationCenter.default.post(name: .openURLInWebView, object: webURL)
+                    }
+                }
         }
     }
 }
@@ -27,8 +32,6 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         UNUserNotificationCenter.current().delegate = self
         // スクリーンショット撮影時は許可ダイアログを出さない（simctl launch ... -uiScreenshots）
         if CommandLine.arguments.contains("-uiScreenshots") { return true }
-        // 通知許可はWebの購読ボタンからではなくアプリ起動時に求める
-        // （箱アプリなのでネイティブUIは持たない方針）
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound]) { granted, _ in
             if granted {
                 DispatchQueue.main.async {
@@ -41,7 +44,6 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     }
 
     /// 毎日の定時通知（ローカル通知）。サーバ不要で「ニュースを読むきっかけ」を作る。
-    /// 動的な内容（見落としニュース等）を送りたくなったらAPNsリモートPushに置き換える。
     static func scheduleDailyNotifications() {
         let slots: [(hour: Int, title: String, body: String)] = [
             (8,  "朝のニュース", "おはようございます。今朝の世の中の動きをチェックしましょう"),
@@ -51,14 +53,13 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
             (22, "夜のニュース", "一日の締めくくりに、今日のニュースを振り返りましょう"),
         ]
         let center = UNUserNotificationCenter.current()
-        // 再起動のたびに予約し直す（重複防止のため既存の予約を全消しして入れ直す）
         center.removeAllPendingNotificationRequests()
         for slot in slots {
             let content = UNMutableNotificationContent()
             content.title = slot.title
             content.body = slot.body
             content.sound = .default
-            content.userInfo = ["url": "https://ownnews-web.pages.dev/"]
+            content.userInfo = ["url": "https://\(AppConfig.host)/"]
 
             var date = DateComponents()
             date.hour = slot.hour
@@ -76,8 +77,6 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
         let token = deviceToken.map { String(format: "%02x", $0) }.joined()
         print("APNs device token: \(token)")
-        // TODO: サーバ側のAPNs送信基盤ができたら、このトークンを
-        // Supabaseのdevice_tokensテーブルにPOSTする
         TokenStore.shared.latestToken = token
     }
 

@@ -15,6 +15,7 @@ import { computeHealthStats } from '@/lib/client/health-local'
 import { INTERACTION_EVENT } from '@/lib/client/interactions'
 import { SYNCED_EVENT } from '@/lib/client/sync'
 import { noteOpenSurface } from '@/lib/client/events'
+import { closeExternalArticle } from '@/lib/client/native-bridge'
 import { REACTION_EMOJI } from '@/lib/client/reactions'
 import { extractSourceName } from '@/lib/news'
 import { ArticleDetail } from '@/components/article-detail'
@@ -52,6 +53,10 @@ export function DualSplitShell({
 }: DualSplitShellProps) {
     const [interactions, setInteractions] = useState<LocalInteraction[]>([])
     const [healthStats, setHealthStats] = useState<HealthStats | null>(null)
+
+    useEffect(() => {
+        closeExternalArticle()
+    }, [selectedArticleId, primarySide])
 
     useEffect(() => {
         let cancelled = false

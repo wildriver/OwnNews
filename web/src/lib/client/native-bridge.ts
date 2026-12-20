@@ -35,6 +35,7 @@ interface UnifiedNativeBridge {
     hingeRect?: HingeRect | null
     signInWithApple?: () => void
     signInWithGoogle?: () => void
+    openOAuthUrl?: (url: string) => boolean | void
     openExternalArticle?: (payload: ExternalArticlePayload) => boolean | void
     closeExternalArticle?: () => void
     haptic?: (style: 'selection' | 'light') => void
@@ -43,6 +44,7 @@ interface UnifiedNativeBridge {
 interface AndroidJsInterface {
     signInWithGoogle?: () => void
     signInWithApple?: () => void
+    openOAuthUrl?: (url: string) => boolean | void
     openExternalArticle?: (payloadJson: string) => boolean | void
     closeExternalArticle?: () => void
     haptic?: (style: string) => void
@@ -61,6 +63,7 @@ declare global {
             messageHandlers?: {
                 appleSignIn?: WebKitMessageHandler
                 googleSignIn?: WebKitMessageHandler
+                openOAuthUrl?: WebKitMessageHandler
                 openExternalArticle?: WebKitMessageHandler
                 closeExternalArticle?: WebKitMessageHandler
                 haptic?: WebKitMessageHandler
@@ -70,6 +73,7 @@ declare global {
         __onAppleSignInError?: () => void
         __onGoogleSignIn?: (payload: { token: string; nonce?: string }) => void
         __onGoogleSignInError?: () => void
+        __onNativeOAuthCancel?: () => void
         __onNativeExternalDwell?: (articleId: string, dwellSec: number) => void
     }
 }
@@ -113,6 +117,51 @@ export function hasNativeGoogleSignIn(): boolean {
         || window.webkit?.messageHandlers?.googleSignIn
         || window.OwnNewsAndroid?.signInWithGoogle
     )
+}
+
+export function hasNativeOAuthSession(): boolean {
+    if (typeof window === 'undefined') return false
+    return !!(
+        window.OwnNewsNative?.openOAuthUrl
+        || window.webkit?.messageHandlers?.openOAuthUrl
+        || window.OwnNewsAndroid?.openOAuthUrl
+    )
+}
+
+/**
+ * 外部システム認証ブラウザ（iOS ASWebAuthenticationSession / Android Custom Tabs）で
+ * Supabase OAuth URL を開く（案G1: PKCE code_verifier を Primary WebView 内に保持）。
+ */
+export function openNativeOAuthUrl(url: string, onCancel?: () => void): boolean {
+    if (typeof window === 'undefined' || !url || !hasNativeOAuthSession()) return false
+    if (onCancel) {
+        const prev = window.__onNativeOAuthCancel
+        const wrapper = () => {
+            if (window.__onNativeOAuthCancel === wrapper) {
+                if (prev) window.__onNativeOAuthCancel = prev
+                else delete window.__onNativeOAuthCancel
+            }
+            onCancel()
+        }
+        window.__onNativeOAuthCancel = wrapper
+    }
+    try {
+        if (window.OwnNewsNative?.openOAuthUrl) {
+            const res = window.OwnNewsNative.openOAuthUrl(url)
+            return res !== false
+        }
+        if (window.webkit?.messageHandlers?.openOAuthUrl) {
+            window.webkit.messageHandlers.openOAuthUrl.postMessage({ url })
+            return true
+        }
+        if (window.OwnNewsAndroid?.openOAuthUrl) {
+            const res = window.OwnNewsAndroid.openOAuthUrl(url)
+            return res !== false
+        }
+    } catch {
+        return false
+    }
+    return false
 }
 
 export function requestNativeAppleSignIn(): Promise<{ token: string; nonce: string }> {

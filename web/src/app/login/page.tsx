@@ -11,6 +11,8 @@ import {
     isNativeWrapper,
     hasNativeAppleSignIn,
     hasNativeGoogleSignIn,
+    hasNativeOAuthSession,
+    openNativeOAuthUrl,
     requestNativeAppleSignIn,
     requestNativeGoogleSignIn,
 } from '@/lib/client/native-bridge'
@@ -49,6 +51,29 @@ export default function LoginPage() {
             return
         }
 
+        if (hasNativeOAuthSession()) {
+            setBusy(true)
+            const supabase = createClient()
+            const { data, error } = await supabase.auth.signInWithOAuth({
+                provider: 'google',
+                options: {
+                    redirectTo: 'ownnews://auth/callback',
+                    skipBrowserRedirect: true,
+                },
+            })
+            if (error || !data?.url) {
+                setBusy(false)
+                toast.error('ログインに失敗しました', { description: error?.message })
+                return
+            }
+            const opened = openNativeOAuthUrl(data.url, () => setBusy(false))
+            if (!opened) {
+                setBusy(false)
+                toast.error('認証画面を開けませんでした')
+            }
+            return
+        }
+
         const supabase = createClient()
         const { error } = await supabase.auth.signInWithOAuth({
             provider: 'google',
@@ -67,6 +92,28 @@ export default function LoginPage() {
     const handleAppleLogin = async () => {
         // 通常のブラウザ・Android（ネイティブSIWA非対応）: SupabaseのOAuthフロー
         if (!hasNativeAppleSignIn()) {
+            if (hasNativeOAuthSession()) {
+                setBusy(true)
+                const supabase = createClient()
+                const { data, error } = await supabase.auth.signInWithOAuth({
+                    provider: 'apple',
+                    options: {
+                        redirectTo: 'ownnews://auth/callback',
+                        skipBrowserRedirect: true,
+                    },
+                })
+                if (error || !data?.url) {
+                    setBusy(false)
+                    toast.error('ログインに失敗しました', { description: error?.message })
+                    return
+                }
+                const opened = openNativeOAuthUrl(data.url, () => setBusy(false))
+                if (!opened) {
+                    setBusy(false)
+                    toast.error('認証画面を開けませんでした')
+                }
+                return
+            }
             setBusy(true)
             const supabase = createClient()
             supabase.auth.signInWithOAuth({
