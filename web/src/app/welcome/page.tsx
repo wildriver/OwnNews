@@ -4,6 +4,7 @@ import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import { Scale, SlidersHorizontal, UserCheck, Salad, ExternalLink, ArrowRight } from 'lucide-react'
 import { AppleLogo } from '@/components/apple-logo'
+import { NewUiShowcaseVideo, StoryPromoVideo } from '@/components/lp-videos'
 import { APP_STORE_URL } from '@/lib/types'
 
 export const runtime = 'edge'
@@ -89,50 +90,45 @@ export default async function WelcomePage() {
                         アプリなら毎日決まった時刻にニュースの通知が届きます。ブラウザ版と同じアカウントで同期されます。
                     </p>
 
-                    {/* フィードのスクリーンショット */}
+                    {/* 新UI紹介動画（PCは横長・スマホは縦長を自動出し分け） */}
                     <div className="mt-12">
-                        <div className="rounded-2xl border border-border shadow-lg overflow-hidden bg-card">
-                            <Image
-                                src="/lp/feed.png"
-                                alt="OwnNewsのフィード画面。あなたのバブル（関心に近い話題）と、いろいろなニュース（全ジャンルから均等）の2つのゾーンに分かれ、上部の「視野の広さ」スライダーで推薦の強度を調整できる"
-                                width={1360}
-                                height={860}
-                                priority
-                                className="w-full h-auto"
-                            />
-                        </div>
-                        <p className="mt-3 text-[12px] text-muted-foreground">
-                            実際のフィード画面 — 「あなたのバブル」と「バブルの外」を常に並べて表示
-                        </p>
+                        <NewUiShowcaseVideo />
                     </div>
                 </section>
 
                 {/* なぜ作ったのか */}
                 <section className="border-y border-border bg-card/50">
-                    <div className="max-w-3xl mx-auto px-5 py-14">
-                        <h2 className="text-xl sm:text-2xl font-bold tracking-tight">なぜOwnNewsを作ったのか</h2>
-                        <div className="mt-5 space-y-4 text-[15.5px] sm:text-base leading-relaxed text-muted-foreground">
-                            <p>
-                                ふつうのニュースアプリでは、推薦アルゴリズムはプラットフォームの側にあります。
-                                あなたの閲覧履歴はプラットフォームのものになり、何がどんな理由で表示されているのかを、
-                                あなたは知ることも、変えることもできません。
-                                気づかないうちに「見たいものだけ」が並ぶ——いわゆる<strong className="text-foreground">フィルターバブル</strong>が、
-                                本人の見えないところで作られていきます。
-                            </p>
-                            <p>
-                                OwnNewsは、大学研究室が「情報的健康」をテーマに運営する研究プロジェクトであり、
-                                この構図を逆転させる実験です。
-                                <strong className="text-foreground">推薦エンジンをユーザーの側に移す</strong>。
-                                嗜好の学習も推薦の計算も、あなたのブラウザの中で動きます。
-                                閲覧履歴や関心データはあなた個人のアカウントに帰属し、いつでも自分で確認できます。
-                                だから推薦の強さも、バブルの外をどれだけ見るかも、プラットフォームではなく
-                                <strong className="text-foreground">あなたが決められます</strong>。
-                            </p>
-                            <p>
-                                そしてもうひとつ。偏食が体に悪いように、偏った情報摂取は「情報的健康」を損ないます。
-                                OwnNewsは記事に<strong className="text-foreground">栄養素</strong>（事実性・感情度・文脈・即時性）を定義し、
-                                あなたの情報摂取のバランスを食事のように可視化します。
-                            </p>
+                    <div className="max-w-5xl mx-auto px-5 py-14">
+                        <div className="flex flex-col md:flex-row md:items-center gap-8 md:gap-10">
+                            <div className="flex-1 min-w-0">
+                                <h2 className="text-xl sm:text-2xl font-bold tracking-tight">なぜOwnNewsを作ったのか</h2>
+                                <div className="mt-5 space-y-4 text-[15.5px] sm:text-base leading-relaxed text-muted-foreground">
+                                    <p>
+                                        ふつうのニュースアプリでは、推薦アルゴリズムはプラットフォームの側にあります。
+                                        あなたの閲覧履歴はプラットフォームのものになり、何がどんな理由で表示されているのかを、
+                                        あなたは知ることも、変えることもできません。
+                                        気づかないうちに「見たいものだけ」が並ぶ——いわゆる<strong className="text-foreground">フィルターバブル</strong>が、
+                                        本人の見えないところで作られていきます。
+                                    </p>
+                                    <p>
+                                        OwnNewsは、大学研究室が「情報的健康」をテーマに運営する研究プロジェクトであり、
+                                        この構図を逆転させる実験です。
+                                        <strong className="text-foreground">推薦エンジンをユーザーの側に移す</strong>。
+                                        嗜好の学習も推薦の計算も、あなたのブラウザの中で動きます。
+                                        閲覧履歴や関心データはあなた個人のアカウントに帰属し、いつでも自分で確認できます。
+                                        だから推薦の強さも、バブルの外をどれだけ見るかも、プラットフォームではなく
+                                        <strong className="text-foreground">あなたが決められます</strong>。
+                                    </p>
+                                    <p>
+                                        そしてもうひとつ。偏食が体に悪いように、偏った情報摂取は「情報的健康」を損ないます。
+                                        OwnNewsは記事に<strong className="text-foreground">栄養素</strong>（事実性・感情度・文脈・即時性）を定義し、
+                                        あなたの情報摂取のバランスを食事のように可視化します。
+                                    </p>
+                                </div>
+                            </div>
+                            <div className="shrink-0 mx-auto md:mx-0">
+                                <StoryPromoVideo />
+                            </div>
                         </div>
                     </div>
                 </section>
@@ -178,20 +174,36 @@ export default async function WelcomePage() {
                         </div>
                     </div>
 
-                    {/* ダッシュボードのスクリーンショット */}
-                    <div className="mt-12 text-center">
-                        <div className="rounded-2xl border border-border shadow-lg overflow-hidden bg-card">
-                            <Image
-                                src="/lp/dashboard.png"
-                                alt="OwnNewsのダッシュボード画面。情報摂取の栄養バランス、多様性スコア、ジャンル分布、閲覧アクティビティなどを可視化"
-                                width={1360}
-                                height={860}
-                                className="w-full h-auto"
-                            />
+                    {/* 通常フィード & ダッシュボードのスクリーンショット */}
+                    <div className="mt-12 grid md:grid-cols-2 gap-6 text-center">
+                        <div>
+                            <div className="rounded-2xl border border-border shadow-lg overflow-hidden bg-card">
+                                <Image
+                                    src="/lp/feed.png"
+                                    alt="OwnNewsのフィード画面。あなたのバブル（関心に近い話題）と、いろいろなニュース（全ジャンルから均等）の2つのゾーンに分かれ、上部の「視野の広さ」スライダーで推薦の強度を調整できる"
+                                    width={1360}
+                                    height={860}
+                                    className="w-full h-auto"
+                                />
+                            </div>
+                            <p className="mt-3 text-[12px] text-muted-foreground">
+                                実際のフィード画面 — 「あなたのバブル」と「バブルの外」を常に並べて表示
+                            </p>
                         </div>
-                        <p className="mt-3 text-[12px] text-muted-foreground">
-                            実際のダッシュボード — 情報摂取のバランスを食事のようにチェック
-                        </p>
+                        <div>
+                            <div className="rounded-2xl border border-border shadow-lg overflow-hidden bg-card">
+                                <Image
+                                    src="/lp/dashboard.png"
+                                    alt="OwnNewsのダッシュボード画面。情報摂取の栄養バランス、多様性スコア、ジャンル分布、閲覧アクティビティなどを可視化"
+                                    width={1360}
+                                    height={860}
+                                    className="w-full h-auto"
+                                />
+                            </div>
+                            <p className="mt-3 text-[12px] text-muted-foreground">
+                                実際のダッシュボード — 情報摂取のバランスを食事のようにチェック
+                            </p>
+                        </div>
                     </div>
                 </section>
 
