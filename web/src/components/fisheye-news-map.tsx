@@ -239,6 +239,7 @@ export function FisheyeNewsMap({
     const dragStartRef = useRef<{ x: number; y: number } | null>(null)
     const dragMovedRef = useRef(0)
     const hadMultiTouchRef = useRef(false)
+    const touchMultiActiveRef = useRef(false)
     const suppressClickUntilRef = useRef(0)
     const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map())
     const twoFingerRef = useRef<{
@@ -249,6 +250,15 @@ export function FisheyeNewsMap({
         genreId: string | null
         articleId: string | null
         panApplied: boolean
+    } | null>(null)
+    const handlersRef = useRef<{
+        animateTo: (nextFocusId: string | null, nextDepth: number) => void
+        setDepthImmediate: (nextFocusId: string | null, nextDepth: number) => void
+        handleDepthTransition: (nextDepth: number, targetGenreId: string | null, hitArticleId: string | null) => number
+        stepGenrePage: (delta: number) => void
+        switchGenreByVector: (dx: number, dy: number) => boolean
+        exitDiveToGenre: () => void
+        setDiveAnchor: (articleId: string | null, pushPrev?: boolean) => void
     } | null>(null)
 
     const setDiveAnchor = useCallback((articleId: string | null, pushPrev = false) => {
@@ -338,6 +348,8 @@ export function FisheyeNewsMap({
         setCurWeights(nextW)
     }, [genreKey, genres, vpSize.w, vpSize.h, fontScale])
 
+    const hasGenres = genres.length > 0
+
     // ResizeObserver + visualViewport でビューポート実測サイズを追従（iPad Safari ツールバー伸縮対応）
     useEffect(() => {
         const el = vpRef.current
@@ -359,7 +371,7 @@ export function FisheyeNewsMap({
             window.removeEventListener('resize', update)
             window.visualViewport?.removeEventListener('resize', update)
         }
-    }, [])
+    }, [hasGenres])
 
     // 基準レイアウトから固定 BSP ツリーを生成（リサイズ時／ジャンル構成変更時のみ再構築）
     const tree: BspNode | null = useMemo(() => {
@@ -553,28 +565,6 @@ export function FisheyeNewsMap({
         return () => window.removeEventListener('keydown', onKey)
     }, [modalArticleId])
 
-    // ホイールズーム（カーソル直下のジャンル展開 → 記事直上ズームでバブル深掘りへダイブ）
-    useEffect(() => {
-        const el = vpRef.current
-        if (!el) return
-        const onWheel = (e: WheelEvent) => {
-            e.preventDefault()
-            const target = e.target as HTMLElement | null
-            const hitGenre = target?.closest('[data-genre]')?.getAttribute('data-genre') || focusIdRef.current
-            const hitArticleId = target?.closest('[data-article-id]')?.getAttribute('data-article-id') || null
-            const delta = -e.deltaY * 0.0018
-            if (delta > 0 && hitGenre && hitGenre !== focusIdRef.current) {
-                setDiveAnchor(null)
-                animateTo(hitGenre, Math.max(0.42, targetDepthRef.current + delta))
-            } else {
-                const nextDepth = handleDepthTransition(targetDepthRef.current + delta, hitGenre, hitArticleId)
-                setDepthImmediate(focusIdRef.current, nextDepth)
-            }
-        }
-        el.addEventListener('wheel', onWheel, { passive: false })
-        return () => el.removeEventListener('wheel', onWheel)
-    }, [animateTo, handleDepthTransition, setDepthImmediate, setDiveAnchor])
-
     const switchGenreByVector = useCallback((dx: number, dy: number): boolean => {
         const dirX = -dx
         const dirY = -dy
@@ -613,11 +603,216 @@ export function FisheyeNewsMap({
         return false
     }, [animateTo, setDiveAnchor])
 
+    useEffect(() => {
+        handlersRef.current = {
+            animateTo,
+            setDepthImmediate,
+            handleDepthTransition,
+            stepGenrePage,
+            switchGenreByVector,
+            exitDiveToGenre,
+            setDiveAnchor,
+        }
+    })
+
+    // 非パッシブの wheel / touch / gesture リスナー（WebView / iPad Safari のピンチ横取り・ポインタ漏れ対策）
+    useEffect(() => {
+        const el = vpRef.current
+        if (!el) return
+
+        const initTwoFinger = (x0: number, y0: number, x1: number, y1: number) => {
+            const dist = Math.hypot(x1 - x0, y1 - y0)
+            const midX = (x0 + x1) / 2
+            const midY = (y0 + y1) / 2
+            const hitEl = document.elementFromPoint(midX, midY)
+            twoFingerRef.current = {
+                dist0: dist,
+                lastDist: dist,
+                mid0: { x: midX, y: midY },
+                mode: 'undecided',
+                genreId: hitEl?.closest('[data-genre]')?.getAttribute('data-genre') || focusIdRef.current,
+                articleId: hitEl?.closest('[data-article-id]')?.getAttribute('data-article-id') || null,
+                panApplied: false,
+            }
+        }
+
+        const applyTwoFingerMove = (x0: number, y0: number, x1: number, y1: number) => {
+            const h = handlersRef.current
+            if (!h) return
+            if (!twoFingerRef.current) {
+                initTwoFinger(x0, y0, x1, y1)
+                return
+            }
+            const dist = Math.hypot(x1 - x0, y1 - y0)
+            const midX = (x0 + x1) / 2
+            const midY = (y0 + y1) / 2
+            const tf = twoFingerRef.current
+            const distDelta = Math.abs(dist - tf.dist0)
+            const midDelta = Math.hypot(midX - tf.mid0.x, midY - tf.mid0.y)
+
+            if (tf.mode === 'undecided') {
+                if (distDelta >= 6 && distDelta >= midDelta * 0.55) {
+                    tf.mode = 'pinch'
+                } else if (midDelta >= 22 && distDelta < 10) {
+                    tf.mode = 'pan'
+                }
+            } else if (tf.mode === 'pan' && !tf.panApplied && distDelta >= 18 && distDelta >= midDelta * 0.8) {
+                tf.mode = 'pinch'
+            }
+
+            if (tf.mode === 'pinch') {
+                const diff = dist - tf.lastDist
+                if (Math.abs(diff) >= 1) {
+                    tf.lastDist = dist
+                    const scaleDenom = Math.max(
+                        180,
+                        Math.min(360, Math.hypot(vpSizeRef.current.w || 600, vpSizeRef.current.h || 600) * 0.32)
+                    )
+                    const delta = diff / scaleDenom
+                    const targetGenre = tf.genreId || focusIdRef.current
+                    if (delta > 0 && targetGenre && targetGenre !== focusIdRef.current) {
+                        h.setDiveAnchor(null)
+                        h.setDepthImmediate(targetGenre, Math.max(0.18, targetDepthRef.current + delta))
+                    } else {
+                        const nextDepth = h.handleDepthTransition(targetDepthRef.current + delta, targetGenre, tf.articleId)
+                        h.setDepthImmediate(focusIdRef.current, nextDepth)
+                    }
+                }
+            } else if (tf.mode === 'pan' && !tf.panApplied && midDelta >= 56) {
+                tf.panApplied = true
+                const dx = midX - tf.mid0.x
+                const dy = midY - tf.mid0.y
+                const inL2 = depthRef.current > 0.04 && depthRef.current < DIVE_DEPTH_THRESHOLD
+                if (inL2 && Math.abs(dy) >= Math.abs(dx) && l2TotalPagesRef.current > 1) {
+                    h.stepGenrePage(dy < 0 ? 1 : -1)
+                } else {
+                    const switched = h.switchGenreByVector(dx, dy)
+                    if (!switched && depthRef.current >= DIVE_DEPTH_THRESHOLD && dy > 0 && Math.abs(dy) >= Math.abs(dx)) {
+                        h.exitDiveToGenre()
+                    }
+                }
+            }
+        }
+
+        const onWheel = (e: WheelEvent) => {
+            const h = handlersRef.current
+            if (!h) return
+            e.preventDefault()
+            const target = e.target as HTMLElement | null
+            const hitGenre = target?.closest('[data-genre]')?.getAttribute('data-genre') || focusIdRef.current
+            const hitArticleId = target?.closest('[data-article-id]')?.getAttribute('data-article-id') || null
+            const mult = e.ctrlKey ? 0.012 : 0.0018
+            const delta = -e.deltaY * mult
+            if (delta > 0 && hitGenre && hitGenre !== focusIdRef.current) {
+                h.setDiveAnchor(null)
+                h.animateTo(hitGenre, Math.max(0.42, targetDepthRef.current + delta))
+            } else {
+                const nextDepth = h.handleDepthTransition(targetDepthRef.current + delta, hitGenre, hitArticleId)
+                h.setDepthImmediate(focusIdRef.current, nextDepth)
+            }
+        }
+
+        const onTouchStart = (e: TouchEvent) => {
+            if (e.touches.length >= 2) {
+                touchMultiActiveRef.current = true
+                hadMultiTouchRef.current = true
+                dragStartRef.current = null
+                suppressClickUntilRef.current = performance.now() + 450
+                const t0 = e.touches[0]
+                const t1 = e.touches[1]
+                initTwoFinger(t0.clientX, t0.clientY, t1.clientX, t1.clientY)
+            }
+        }
+
+        const onTouchMove = (e: TouchEvent) => {
+            if (e.touches.length >= 2) {
+                e.preventDefault()
+                touchMultiActiveRef.current = true
+                hadMultiTouchRef.current = true
+                dragStartRef.current = null
+                suppressClickUntilRef.current = performance.now() + 450
+                const t0 = e.touches[0]
+                const t1 = e.touches[1]
+                applyTwoFingerMove(t0.clientX, t0.clientY, t1.clientX, t1.clientY)
+            }
+        }
+
+        const onTouchEnd = (e: TouchEvent) => {
+            if (e.touches.length < 2) {
+                twoFingerRef.current = null
+                if (touchMultiActiveRef.current) {
+                    suppressClickUntilRef.current = performance.now() + 400
+                }
+            }
+            if (e.touches.length === 0) {
+                touchMultiActiveRef.current = false
+                hadMultiTouchRef.current = false
+                pointersRef.current.clear()
+            }
+        }
+
+        const preventGesture = (e: Event) => {
+            e.preventDefault()
+        }
+
+        const onWindowPointerEnd = (e: PointerEvent) => {
+            pointersRef.current.delete(e.pointerId)
+            if (pointersRef.current.size < 2 && !touchMultiActiveRef.current) {
+                twoFingerRef.current = null
+            }
+            if (pointersRef.current.size === 0 && !touchMultiActiveRef.current) {
+                hadMultiTouchRef.current = false
+            }
+        }
+
+        const onWindowBlur = () => {
+            pointersRef.current.clear()
+            twoFingerRef.current = null
+            touchMultiActiveRef.current = false
+            hadMultiTouchRef.current = false
+            dragStartRef.current = null
+        }
+
+        el.addEventListener('wheel', onWheel, { passive: false })
+        el.addEventListener('touchstart', onTouchStart, { passive: false })
+        el.addEventListener('touchmove', onTouchMove, { passive: false })
+        el.addEventListener('touchend', onTouchEnd, { passive: true })
+        el.addEventListener('touchcancel', onTouchEnd, { passive: true })
+        el.addEventListener('gesturestart', preventGesture, { passive: false })
+        el.addEventListener('gesturechange', preventGesture, { passive: false })
+        el.addEventListener('gestureend', preventGesture, { passive: false })
+        window.addEventListener('pointerup', onWindowPointerEnd)
+        window.addEventListener('pointercancel', onWindowPointerEnd)
+        window.addEventListener('blur', onWindowBlur)
+        return () => {
+            el.removeEventListener('wheel', onWheel)
+            el.removeEventListener('touchstart', onTouchStart)
+            el.removeEventListener('touchmove', onTouchMove)
+            el.removeEventListener('touchend', onTouchEnd)
+            el.removeEventListener('touchcancel', onTouchEnd)
+            el.removeEventListener('gesturestart', preventGesture)
+            el.removeEventListener('gesturechange', preventGesture)
+            el.removeEventListener('gestureend', preventGesture)
+            window.removeEventListener('pointerup', onWindowPointerEnd)
+            window.removeEventListener('pointercancel', onWindowPointerEnd)
+            window.removeEventListener('blur', onWindowBlur)
+        }
+    }, [hasGenres])
+
     const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+        if (e.pointerType === 'touch') {
+            if (touchMultiActiveRef.current || hadMultiTouchRef.current) {
+                dragStartRef.current = null
+                return
+            }
+            dragStartRef.current = { x: e.clientX, y: e.clientY }
+            dragMovedRef.current = 0
+            return
+        }
         pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
         if (pointersRef.current.size >= 2) {
             hadMultiTouchRef.current = true
-            suppressClickUntilRef.current = performance.now() + 400
+            suppressClickUntilRef.current = performance.now() + 450
             const pts = [...pointersRef.current.values()]
             const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y)
             const midX = (pts[0].x + pts[1].x) / 2
@@ -641,12 +836,25 @@ export function FisheyeNewsMap({
     }
 
     const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+        if (e.pointerType === 'touch') {
+            if (touchMultiActiveRef.current || hadMultiTouchRef.current) return
+            if (dragStartRef.current) {
+                const moved = Math.hypot(
+                    e.clientX - dragStartRef.current.x,
+                    e.clientY - dragStartRef.current.y
+                )
+                if (moved > dragMovedRef.current) dragMovedRef.current = moved
+                if (dragMovedRef.current > 8) suppressClickUntilRef.current = performance.now() + 400
+            }
+            return
+        }
+
         if (!pointersRef.current.has(e.pointerId)) return
         pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
 
-        if (pointersRef.current.size === 2 && twoFingerRef.current) {
+        if (pointersRef.current.size >= 2 && twoFingerRef.current) {
             hadMultiTouchRef.current = true
-            suppressClickUntilRef.current = performance.now() + 400
+            suppressClickUntilRef.current = performance.now() + 450
             const pts = [...pointersRef.current.values()]
             const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y)
             const midX = (pts[0].x + pts[1].x) / 2
@@ -655,19 +863,29 @@ export function FisheyeNewsMap({
             const distDelta = Math.abs(dist - tf.dist0)
             const midDelta = Math.hypot(midX - tf.mid0.x, midY - tf.mid0.y)
 
-            if (tf.mode === 'undecided' && Math.max(distDelta, midDelta) >= 12) {
-                tf.mode = distDelta >= midDelta * 0.85 ? 'pinch' : 'pan'
+            if (tf.mode === 'undecided') {
+                if (distDelta >= 6 && distDelta >= midDelta * 0.55) {
+                    tf.mode = 'pinch'
+                } else if (midDelta >= 22 && distDelta < 10) {
+                    tf.mode = 'pan'
+                }
+            } else if (tf.mode === 'pan' && !tf.panApplied && distDelta >= 18 && distDelta >= midDelta * 0.8) {
+                tf.mode = 'pinch'
             }
 
             if (tf.mode === 'pinch') {
                 const diff = dist - tf.lastDist
-                if (Math.abs(diff) > 1.5) {
+                if (Math.abs(diff) >= 1) {
                     tf.lastDist = dist
-                    const delta = diff * 0.004
+                    const scaleDenom = Math.max(
+                        180,
+                        Math.min(360, Math.hypot(vpSizeRef.current.w || 600, vpSizeRef.current.h || 600) * 0.32)
+                    )
+                    const delta = diff / scaleDenom
                     const targetGenre = tf.genreId || focusIdRef.current
                     if (delta > 0 && targetGenre && targetGenre !== focusIdRef.current) {
                         setDiveAnchor(null)
-                        setDepthImmediate(targetGenre, Math.max(0.42, targetDepthRef.current + delta))
+                        setDepthImmediate(targetGenre, Math.max(0.18, targetDepthRef.current + delta))
                     } else {
                         const nextDepth = handleDepthTransition(targetDepthRef.current + delta, targetGenre, tf.articleId)
                         setDepthImmediate(focusIdRef.current, nextDepth)
@@ -701,22 +919,26 @@ export function FisheyeNewsMap({
     }
 
     const handlePointerCancel = (e: React.PointerEvent<HTMLDivElement>) => {
-        pointersRef.current.delete(e.pointerId)
-        if (pointersRef.current.size < 2) twoFingerRef.current = null
+        if (e.pointerType !== 'touch') {
+            pointersRef.current.delete(e.pointerId)
+            if (pointersRef.current.size < 2 && !touchMultiActiveRef.current) twoFingerRef.current = null
+            if (pointersRef.current.size === 0 && !touchMultiActiveRef.current) hadMultiTouchRef.current = false
+        }
         dragStartRef.current = null
         suppressClickUntilRef.current = performance.now() + 400
-        if (pointersRef.current.size === 0) hadMultiTouchRef.current = false
     }
 
     const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-        pointersRef.current.delete(e.pointerId)
-        if (pointersRef.current.size < 2) {
-            twoFingerRef.current = null
+        if (e.pointerType !== 'touch') {
+            pointersRef.current.delete(e.pointerId)
+            if (pointersRef.current.size < 2 && !touchMultiActiveRef.current) {
+                twoFingerRef.current = null
+            }
         }
-        if (hadMultiTouchRef.current) {
+        if (touchMultiActiveRef.current || hadMultiTouchRef.current) {
             suppressClickUntilRef.current = performance.now() + 400
             dragStartRef.current = null
-            if (pointersRef.current.size === 0) hadMultiTouchRef.current = false
+            if (e.pointerType !== 'touch' && pointersRef.current.size === 0) hadMultiTouchRef.current = false
             return
         }
         if (dragMovedRef.current > 8) {
