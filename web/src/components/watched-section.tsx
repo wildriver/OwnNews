@@ -16,11 +16,14 @@ import { SYNCED_EVENT } from '@/lib/client/sync'
 
 const SHOW_MAX = 8
 
-export function WatchedSection({ articles, seenIds, dismissedIds, onCategoryClick }: {
+export function WatchedSection({ articles, seenIds, dismissedIds, onCategoryClick, onArticleSelect, selectedArticleId, compactCols }: {
     articles: PackArticle[]
     seenIds: Set<string>
     dismissedIds: Set<string>
     onCategoryClick?: (category: string) => void
+    onArticleSelect?: (articleId: string) => void
+    selectedArticleId?: string | null
+    compactCols?: boolean
 }) {
     const [tags, setTags] = useState<string[]>([])
 
@@ -73,7 +76,14 @@ export function WatchedSection({ articles, seenIds, dismissedIds, onCategoryClic
             {matched.length === 0 ? (
                 <p className="text-[12px] text-muted-foreground px-0.5 py-2">いまウォッチ中のタグの新着はありません</p>
             ) : (
-                <NewsGrid articles={matched.slice(0, SHOW_MAX)} onCategoryClick={onCategoryClick} withFeatured={false} />
+                <NewsGrid
+                    articles={matched.slice(0, SHOW_MAX)}
+                    onCategoryClick={onCategoryClick}
+                    withFeatured={false}
+                    onArticleSelect={onArticleSelect}
+                    selectedArticleId={selectedArticleId}
+                    compactCols={compactCols}
+                />
             )}
         </section>
     )

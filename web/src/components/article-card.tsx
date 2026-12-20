@@ -20,6 +20,10 @@ interface ArticleCardProps {
     variant?: 'row' | 'featured'
     /** この記事を出している面。閲覧記録に添えて「バブルの外を読んだか」を判別する */
     surface?: Surface
+    /** 2画面Splitモード等でページ遷移せず記事を開くためのハンドラ */
+    onArticleSelect?: (articleId: string) => void
+    /** Splitモードで現在表示中の記事ID */
+    selectedArticleId?: string | null
 }
 
 // 栄養素のうち特徴的なもの（60以上）を最大2つ、控えめなテキストラベルで示す
@@ -52,9 +56,18 @@ function formatDate(published?: string, collectedAt?: string): string {
 /** スワイプ判定: この距離(px)を超えて左に払うと「興味なし」 */
 const SWIPE_DISMISS_THRESHOLD = 90
 
-export function ArticleCard({ article, outsideBubble, onCategoryClick, variant = 'row', surface }: ArticleCardProps) {
+export function ArticleCard({
+    article,
+    outsideBubble,
+    onCategoryClick,
+    variant = 'row',
+    surface,
+    onArticleSelect,
+    selectedArticleId,
+}: ArticleCardProps) {
     // 面が明示されなければバブル内/外から決める（既存の呼び出しをそのまま活かす）
     const openSurface: Surface = surface ?? (outsideBubble ? 'outside_bubble' : 'in_bubble')
+    const isSelected = selectedArticleId === article.id
     const [expanded, setExpanded] = useState(false)
     const [imageError, setImageError] = useState(false)
     // 左スワイプで興味なし（モバイル）
@@ -140,7 +153,7 @@ export function ArticleCard({ article, outsideBubble, onCategoryClick, variant =
                 </div>
             )}
             <div
-                className="relative bg-card"
+                className={`relative ${isSelected ? 'bg-accent/35 ring-2 ring-inset ring-primary/50' : 'bg-card'}`}
                 style={{
                     transform: `translateX(${dragX}px)`,
                     transition: dragX === 0 || dismissing ? 'transform 0.18s ease, opacity 0.18s ease' : 'none',
@@ -247,7 +260,17 @@ export function ArticleCard({ article, outsideBubble, onCategoryClick, variant =
                         <Link
                             key={r.id}
                             href={`/article/${r.id}`}
-                            onClick={(e) => { e.stopPropagation(); logInteraction('view') }}
+                            onClick={(e) => {
+                                e.stopPropagation()
+                                if (onArticleSelect && !e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
+                                    e.preventDefault()
+                                    noteOpenSurface(r.id, openSurface)
+                                    onArticleSelect(r.id)
+                                    return
+                                }
+                                noteOpenSurface(r.id, openSurface)
+                                logInteraction('view')
+                            }}
                             className="flex items-baseline gap-1.5 group/rel"
                         >
                             <span className="shrink-0 text-[10px] text-muted-foreground/70">
@@ -263,12 +286,22 @@ export function ArticleCard({ article, outsideBubble, onCategoryClick, variant =
         </div>
     )
 
+    const handleCardLinkClick = (e: React.MouseEvent) => {
+        noteOpenSurface(article.id, openSurface)
+        if (onArticleSelect && !e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
+            e.preventDefault()
+            onArticleSelect(article.id)
+            return
+        }
+        logInteraction('view')
+    }
+
     // ---- featured: セクション先頭の大型カード ----
     if (variant === 'featured') {
         return swipeShell(
             <>
                 {dismissButton}
-                <Link href={`/article/${article.id}`} onClick={() => { noteOpenSurface(article.id, openSurface); logInteraction('view') }} className="block">
+                <Link href={`/article/${article.id}`} onClick={handleCardLinkClick} className="block">
                     {hasImage && (
                         <div className="relative w-full aspect-[2/1] overflow-hidden bg-muted">
                             {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -302,7 +335,7 @@ export function ArticleCard({ article, outsideBubble, onCategoryClick, variant =
             {dismissButton}
             <Link
                 href={`/article/${article.id}`}
-                onClick={() => { noteOpenSurface(article.id, openSurface); logInteraction('view') }}
+                onClick={handleCardLinkClick}
                 className="flex gap-3 px-3 py-2.5"
             >
                 <div className="flex-1 min-w-0 flex flex-col gap-1">

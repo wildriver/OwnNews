@@ -10,7 +10,7 @@ import { useState, useEffect, useRef } from 'react'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import {
-    Download, Upload, ShieldCheck, SlidersHorizontal, Brain, RefreshCw, Cloud, LogOut, Bell,
+    Download, Upload, ShieldCheck, SlidersHorizontal, Brain, RefreshCw, Cloud, LogOut, Bell, LayoutPanelLeft,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import {
@@ -19,6 +19,8 @@ import {
 import { LocalInteraction } from '@/lib/client/types'
 import { getUserEmail, pushSettings, pushVector, deleteRemoteVector, SYNCED_EVENT } from '@/lib/client/sync'
 import { getSubscriptionState, subscribePush, unsubscribePush } from '@/lib/client/push'
+import { detectNativePlatform, NativePlatform } from '@/lib/client/native-bridge'
+import { useLayoutPrefs, LayoutMode, PrimarySide } from '@/lib/client/layout-prefs'
 import { LocalFilterSlider } from '@/components/local-filter-slider'
 import { makeFilterChangeLogger } from '@/lib/client/events'
 import { RSS_CATEGORIES, loadExcluded, saveExcluded } from '@/components/category-filter-bar'
@@ -35,8 +37,10 @@ export default function SettingsPage() {
     const [syncing, setSyncing] = useState(false)
     const [pushState, setPushState] = useState<'unsupported' | 'denied' | 'subscribed' | 'unsubscribed'>('unsupported')
     const [pushBusy, setPushBusy] = useState(false)
-    // iOSラッパーアプリ内（UAに OwnNewsApp）。Web Pushの代わりにネイティブのローカル通知が使われる
-    const [isNativeApp, setIsNativeApp] = useState(false)
+    // ネイティブアプリラッパー内かどうか（Web Pushの代わりにネイティブのローカル通知が使われる）
+    const [nativePlatform, setNativePlatform] = useState<NativePlatform>('web')
+    const isNativeApp = nativePlatform !== 'web'
+    const { layoutMode, setLayoutMode, primarySide, setPrimarySide } = useLayoutPrefs()
 
     const reload = async () => {
         const [ints, arts, vec, str, syncMs] = await Promise.all([
@@ -57,7 +61,7 @@ export default function SettingsPage() {
     useEffect(() => {
         getUserEmail().then(e => setEmail(e ?? ''))
         reload()
-        setIsNativeApp(navigator.userAgent.includes('OwnNewsApp'))
+        setNativePlatform(detectNativePlatform())
         getSubscriptionState().then(setPushState)
         window.addEventListener(SYNCED_EVENT, reload)
         return () => window.removeEventListener(SYNCED_EVENT, reload)
@@ -263,7 +267,9 @@ export default function SettingsPage() {
                                 毎日 <span className="font-medium text-foreground">8時・12時・15時・18時・22時</span> に通知が届きます。
                             </p>
                             <p className="text-[11px] text-muted-foreground/70 leading-relaxed">
-                                通知のオン/オフは iPhoneの「設定 &gt; アプリ &gt; OwnNews &gt; 通知」から変更できます。
+                                {nativePlatform === 'android'
+                                    ? '通知のオン/オフは Android の「設定 > アプリ > OwnNews > 通知」から変更できます。'
+                                    : '通知のオン/オフは iPhone / iPad の「設定 > アプリ > OwnNews > 通知」から変更できます。'}
                             </p>
                         </CardContent>
                     ) : (
@@ -333,6 +339,67 @@ export default function SettingsPage() {
                                     )
                                 })}
                             </div>
+                        </div>
+                    </CardContent>
+                </Card>
+
+                {/* 2.5 表示レイアウト・2画面設定 */}
+                <Card className="border-border bg-card">
+                    <CardHeader className="pb-3">
+                        <CardTitle className="text-[15px] flex items-center gap-2">
+                            <LayoutPanelLeft className="w-4 h-4 text-primary" />
+                            表示レイアウト・2画面設定
+                        </CardTitle>
+                        <CardDescription className="text-[12px]">
+                            折りたたみ端末・タブレット・PCなど広い画面での読み方を選べます（この端末に保存）。
+                        </CardDescription>
+                    </CardHeader>
+                    <CardContent className="space-y-4">
+                        <div>
+                            <div className="text-[11px] text-muted-foreground mb-1.5">表示モード</div>
+                            <div className="inline-flex flex-wrap gap-1 rounded-lg border border-border bg-secondary/60 p-1">
+                                {([
+                                    { id: 'single', label: '通常' },
+                                    { id: 'split', label: '2画面分割' },
+                                    { id: 'map', label: '3Dニュース地図' },
+                                ] as { id: LayoutMode; label: string }[]).map(opt => (
+                                    <button
+                                        key={opt.id}
+                                        type="button"
+                                        onClick={() => setLayoutMode(opt.id)}
+                                        aria-pressed={layoutMode === opt.id}
+                                        className={`h-8 px-3 rounded-md text-[12px] font-medium transition-colors cursor-pointer ${layoutMode === opt.id
+                                            ? 'bg-primary text-primary-foreground shadow-sm'
+                                            : 'text-muted-foreground hover:text-foreground hover:bg-card'}`}
+                                    >
+                                        {opt.label}
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+                        <div>
+                            <div className="text-[11px] text-muted-foreground mb-1.5">2画面分割のメイン側（記事一覧の位置）</div>
+                            <div className="inline-flex flex-wrap gap-1 rounded-lg border border-border bg-secondary/60 p-1">
+                                {([
+                                    { id: 'right', label: '右側（右手操作向け）' },
+                                    { id: 'left', label: '左側（定番）' },
+                                ] as { id: PrimarySide; label: string }[]).map(opt => (
+                                    <button
+                                        key={opt.id}
+                                        type="button"
+                                        onClick={() => setPrimarySide(opt.id)}
+                                        aria-pressed={primarySide === opt.id}
+                                        className={`h-8 px-3 rounded-md text-[12px] font-medium transition-colors cursor-pointer ${primarySide === opt.id
+                                            ? 'bg-primary text-primary-foreground shadow-sm'
+                                            : 'text-muted-foreground hover:text-foreground hover:bg-card'}`}
+                                    >
+                                        {opt.label}
+                                    </button>
+                                ))}
+                            </div>
+                            <p className="text-[11px] text-muted-foreground/80 mt-1.5">
+                                2画面分割中は、画面上部の ⇄ ボタンでいつでも左右を入れ替えられます。
+                            </p>
                         </div>
                     </CardContent>
                 </Card>

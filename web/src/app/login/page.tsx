@@ -7,39 +7,48 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { toast } from 'sonner'
 import { AppleLogo } from '@/components/apple-logo'
 import { APP_STORE_URL } from '@/lib/types'
-
-// iOSラッパーアプリとのSign in with Appleブリッジ。
-// アプリ側(WKWebView)が appleSignIn メッセージハンドラを提供し、
-// ネイティブ認証の結果(identityToken+nonce)をコールバックで返してくる。
-declare global {
-    interface Window {
-        webkit?: {
-            messageHandlers?: {
-                appleSignIn?: { postMessage: (msg: unknown) => void }
-            }
-        }
-        __onAppleSignIn?: (payload: { token: string; nonce: string }) => void
-        __onAppleSignInError?: () => void
-    }
-}
+import {
+    isNativeWrapper,
+    hasNativeAppleSignIn,
+    hasNativeGoogleSignIn,
+    requestNativeAppleSignIn,
+    requestNativeGoogleSignIn,
+} from '@/lib/client/native-bridge'
 
 export default function LoginPage() {
-    // iOSラッパーアプリ内かどうか。true ならネイティブのSign in with Appleを、
-    // false（通常のブラウザ）なら Supabase 経由のOAuthフローを使う。
-    // どちらの経路でも Apple 側は同じユーザーとして扱われるため（Services IDの
-    // Primary App ID をアプリの App ID に設定してあることが前提）、iPhoneとPCで
-    // 同じアカウントになり履歴が同期される。
+    // ネイティブアプリラッパー内かどうか。Apple/Google各プロバイダで
+    // ネイティブブリッジが提供されている場合は signInWithIdToken 経路を使う。
     const [isNativeApp, setIsNativeApp] = useState(false)
     const [busy, setBusy] = useState(false)
 
     useEffect(() => {
-        setIsNativeApp(
-            navigator.userAgent.includes('OwnNewsApp')
-            && !!window.webkit?.messageHandlers?.appleSignIn
-        )
+        setIsNativeApp(isNativeWrapper())
     }, [])
 
     const handleLogin = async () => {
+        if (hasNativeGoogleSignIn()) {
+            setBusy(true)
+            try {
+                const { token, nonce } = await requestNativeGoogleSignIn()
+                const supabase = createClient()
+                const { error } = await supabase.auth.signInWithIdToken({
+                    provider: 'google',
+                    token,
+                    ...(nonce ? { nonce } : {}),
+                })
+                setBusy(false)
+                if (error) {
+                    toast.error('ログインに失敗しました', { description: error.message })
+                } else {
+                    window.location.href = '/'
+                }
+            } catch {
+                setBusy(false)
+                toast.error('Googleでのログインに失敗しました')
+            }
+            return
+        }
+
         const supabase = createClient()
         const { error } = await supabase.auth.signInWithOAuth({
             provider: 'google',
@@ -55,9 +64,9 @@ export default function LoginPage() {
         }
     }
 
-    const handleAppleLogin = () => {
-        // 通常のブラウザ: SupabaseのOAuthフロー（Services ID + クライアントシークレット）
-        if (!isNativeApp) {
+    const handleAppleLogin = async () => {
+        // 通常のブラウザ・Android（ネイティブSIWA非対応）: SupabaseのOAuthフロー
+        if (!hasNativeAppleSignIn()) {
             setBusy(true)
             const supabase = createClient()
             supabase.auth.signInWithOAuth({
@@ -73,9 +82,10 @@ export default function LoginPage() {
             return
         }
 
-        // iOSアプリ内: ネイティブのSign in with Apple（ブリッジ経由）
+        // iOSアプリ内: ネイティブのSign in with Apple（統一ブリッジ経由）
         setBusy(true)
-        window.__onAppleSignIn = async ({ token, nonce }) => {
+        try {
+            const { token, nonce } = await requestNativeAppleSignIn()
             const supabase = createClient()
             const { error } = await supabase.auth.signInWithIdToken({
                 provider: 'apple',
@@ -88,14 +98,10 @@ export default function LoginPage() {
             } else {
                 window.location.href = '/'
             }
-        }
-        window.__onAppleSignInError = () => {
+        } catch {
             setBusy(false)
             toast.error('Appleでのログインに失敗しました')
         }
-        window.webkit?.messageHandlers?.appleSignIn?.postMessage({})
-        // ネイティブダイアログがキャンセルされたときのためにボタンを復帰させる
-        setTimeout(() => setBusy(false), 30000)
     }
 
     return (

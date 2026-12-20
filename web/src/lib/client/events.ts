@@ -16,6 +16,7 @@ import { createClient } from '@/lib/supabase/client'
 export type Surface =
     | 'slider' | 'dashboard' | 'missed_news'
     | 'in_bubble' | 'outside_bubble' | 'topic' | 'search' | 'watched' | 'direct'
+    | 'news_map' | 'dual_split'
 
 type EventType = 'filter_change' | 'impression' | 'open'
 

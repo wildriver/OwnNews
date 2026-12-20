@@ -6,6 +6,8 @@
 
 import { useEffect } from 'react'
 import { pullUserData } from '@/lib/client/sync'
+import { installNativeDwellListener } from '@/lib/client/native-bridge'
+import { recordDwell } from '@/lib/client/interactions'
 
 export function CloudSync() {
     useEffect(() => {
@@ -13,6 +15,9 @@ export function CloudSync() {
         if ('serviceWorker' in navigator) {
             navigator.serviceWorker.register('/sw.js').catch(() => { /* 未対応環境は無視 */ })
         }
+        return installNativeDwellListener((articleId, dwellSec) => {
+            if (dwellSec >= 2) recordDwell(articleId, dwellSec, 1)
+        })
     }, [])
     return null
 }

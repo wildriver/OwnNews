@@ -70,6 +70,9 @@ interface BubbleFeedLayoutProps {
   bubbleMode: 'vector' | 'none'
   filterStrength: number
   selectedCategory?: string | null
+  onArticleSelect?: (articleId: string) => void
+  selectedArticleId?: string | null
+  compactCols?: boolean
 }
 
 // 表示専用レイアウト。データ取得・除外フィルタはLocalFeed側で完結しており、
@@ -81,6 +84,9 @@ export function BubbleFeedLayout({
   bubbleMode,
   filterStrength,
   selectedCategory,
+  onArticleSelect,
+  selectedArticleId,
+  compactCols,
 }: BubbleFeedLayoutProps) {
   const router = useRouter()
   const onCategoryClick = (cat: string) => router.push(`/?category=${encodeURIComponent(cat)}`)
@@ -119,7 +125,13 @@ export function BubbleFeedLayout({
               記事を読み続けると、あなたのバブルが形成されます
             </div>
           ) : (
-            <NewsGrid articles={inBubbleArticles} onCategoryClick={onCategoryClick} />
+            <NewsGrid
+              articles={inBubbleArticles}
+              onCategoryClick={onCategoryClick}
+              onArticleSelect={onArticleSelect}
+              selectedArticleId={selectedArticleId}
+              compactCols={compactCols}
+            />
           )}
         </section>
 
@@ -140,7 +152,15 @@ export function BubbleFeedLayout({
             </div>
           ) : (
             <>
-              <NewsGrid articles={visibleOut} outsideBubble onCategoryClick={onCategoryClick} withFeatured={false} />
+              <NewsGrid
+                articles={visibleOut}
+                outsideBubble
+                onCategoryClick={onCategoryClick}
+                withFeatured={false}
+                onArticleSelect={onArticleSelect}
+                selectedArticleId={selectedArticleId}
+                compactCols={compactCols}
+              />
               <div ref={outLoaderRef} className="flex justify-center py-6">
                 {!outHasMore && (
                   <p className="text-[11px] text-muted-foreground/60">― すべて表示しました ―</p>
@@ -173,7 +193,13 @@ export function BubbleFeedLayout({
         </div>
       )}
 
-      <NewsGrid articles={visibleFallback} onCategoryClick={onCategoryClick} />
+      <NewsGrid
+        articles={visibleFallback}
+        onCategoryClick={onCategoryClick}
+        onArticleSelect={onArticleSelect}
+        selectedArticleId={selectedArticleId}
+        compactCols={compactCols}
+      />
 
       <div ref={loaderRef} className="flex justify-center py-8">
         {visibleCount >= fallbackArticles.length && visibleFallback.length > 0 && (

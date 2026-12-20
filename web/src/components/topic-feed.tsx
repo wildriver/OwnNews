@@ -33,11 +33,14 @@ function seededShuffle<T>(items: T[], seed: number): T[] {
     return out
 }
 
-export function TopicFeed({ articles, seenIds, dismissedIds, onCategoryClick }: {
+export function TopicFeed({ articles, seenIds, dismissedIds, onCategoryClick, onArticleSelect, selectedArticleId, compactCols }: {
     articles: PackArticle[]
     seenIds: Set<string>
     dismissedIds: Set<string>
     onCategoryClick?: (category: string) => void
+    onArticleSelect?: (articleId: string) => void
+    selectedArticleId?: string | null
+    compactCols?: boolean
 }) {
     // 訪問ごとに1回だけ決まるシード（再レンダリングでは変わらない）
     const seedRef = useRef<number | null>(null)
@@ -79,6 +82,9 @@ export function TopicFeed({ articles, seenIds, dismissedIds, onCategoryClick }: 
                         articles={sec.articles}
                         onCategoryClick={onCategoryClick}
                         withFeatured={false}
+                        onArticleSelect={onArticleSelect}
+                        selectedArticleId={selectedArticleId}
+                        compactCols={compactCols}
                     />
                 </section>
             ))}

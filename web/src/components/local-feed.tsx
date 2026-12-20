@@ -11,15 +11,18 @@ import { useSearchParams, useRouter } from 'next/navigation'
 import { BubbleFeedLayout } from '@/components/bubble-feed-layout'
 import { TopicFeed } from '@/components/topic-feed'
 import { WatchedSection } from '@/components/watched-section'
+import { DualSplitShell } from '@/components/dual-split-shell'
+import { FisheyeNewsMap } from '@/components/fisheye-news-map'
 import { LocalFilterSlider } from '@/components/local-filter-slider'
 import { TextSizeControl } from '@/components/text-size-control'
 import { CategoryFilterBar, loadExcluded, saveExcluded } from '@/components/category-filter-bar'
 import { Button } from '@/components/ui/button'
-import { Loader2, RefreshCw, X } from 'lucide-react'
+import { Loader2, RefreshCw, X, ArrowLeftRight } from 'lucide-react'
 import { GroupedArticle, ONBOARDING_CATEGORIES } from '@/lib/types'
 import { PackArticle } from '@/lib/client/types'
 import { loadArticles } from '@/lib/client/pack'
 import { rankFeed, filterArticles, searchArticles, seedVectorFromCategories } from '@/lib/client/engine'
+import { useLayoutPrefs, LayoutMode } from '@/lib/client/layout-prefs'
 import { WatchTagChip } from '@/components/watch-tag-chip'
 import { getKV, setKV, getAllInteractions } from '@/lib/client/store'
 import { pullUserData, pushVector, pushSettings } from '@/lib/client/sync'
@@ -50,6 +53,17 @@ export function LocalFeed() {
     const [excluded, setExcluded] = useState<Set<string>>(new Set())
     const [loading, setLoading] = useState(true)
     const [onboardingCats, setOnboardingCats] = useState<Set<string>>(new Set())
+    const { layoutMode, setLayoutMode, primarySide, setPrimarySide } = useLayoutPrefs()
+    const [isWide, setIsWide] = useState(false)
+    const [selectedArticleId, setSelectedArticleId] = useState<string | null>(null)
+
+    useEffect(() => {
+        const mq = window.matchMedia('(min-width: 768px)')
+        const update = () => setIsWide(mq.matches)
+        update()
+        mq.addEventListener('change', update)
+        return () => mq.removeEventListener('change', update)
+    }, [])
 
     // ---- 初期化: パック同期 + ローカルキャッシュ読み込み + 運営Supabase同期 ----
     useEffect(() => {
@@ -205,6 +219,52 @@ export function LocalFeed() {
         }
     }
 
+    const isSplitActive = layoutMode === 'split' && isWide
+    const isMapActive = layoutMode === 'map' && !isFilterMode && articles.length > 0
+
+    const layoutModeOptions: { id: LayoutMode; label: string }[] = isWide
+        ? [
+            { id: 'single', label: '通常' },
+            { id: 'split', label: '2画面' },
+            { id: 'map', label: '3D地図' },
+        ]
+        : [
+            { id: 'single', label: '通常' },
+            { id: 'map', label: '3D地図' },
+        ]
+
+    const layoutSwitcher = (
+        <div className="inline-flex items-center gap-1 shrink-0">
+            <div className="inline-flex items-center rounded-lg border border-border bg-card p-0.5" role="group" aria-label="表示レイアウト">
+                {layoutModeOptions.map(opt => (
+                    <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setLayoutMode(opt.id)}
+                        aria-pressed={layoutMode === opt.id}
+                        className={`h-7 px-2.5 text-[11px] font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${layoutMode === opt.id
+                            ? 'bg-primary text-primary-foreground'
+                            : 'text-muted-foreground hover:text-foreground'}`}
+                    >
+                        {opt.label}
+                    </button>
+                ))}
+            </div>
+            {isSplitActive && (
+                <button
+                    type="button"
+                    onClick={() => setPrimarySide(primarySide === 'right' ? 'left' : 'right')}
+                    title={primarySide === 'right' ? '左をメイン（一覧）に切替' : '右をメイン（一覧）に切替'}
+                    aria-label="左右レイアウトを入替"
+                    className="h-8 px-2 inline-flex items-center gap-1 rounded-lg border border-border bg-card text-[11px] font-medium text-muted-foreground hover:text-foreground hover:bg-secondary transition-colors cursor-pointer whitespace-nowrap"
+                >
+                    <ArrowLeftRight className="w-3.5 h-3.5 text-primary" />
+                    <span className="hidden xl:inline">{primarySide === 'right' ? '右メイン' : '左メイン'}</span>
+                </button>
+            )}
+        </div>
+    )
+
     if (loading) {
         return (
             <div className="flex flex-col items-center justify-center py-24 gap-3 text-muted-foreground">
@@ -214,7 +274,21 @@ export function LocalFeed() {
         )
     }
 
-    return (
+    if (isMapActive) {
+        return (
+            <FisheyeNewsMap
+                articles={visibleArticles}
+                userVector={vector}
+                filterStrength={strength}
+                onFilterStrengthChange={handleStrengthChange}
+                seenIds={seenIds}
+                dismissedIds={dismissedIds}
+                headerLeft={layoutSwitcher}
+            />
+        )
+    }
+
+    const feedBody = (
         <div>
             {/* コンパクトヘッダー */}
             <header className="mb-3 flex flex-col md:flex-row md:items-center justify-between gap-2">
@@ -226,7 +300,7 @@ export function LocalFeed() {
                     {/* モバイルではタイトル行の右に置く */}
                     <TextSizeControl className="inline-flex md:hidden" />
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
                     <TextSizeControl className="hidden md:inline-flex" />
                     {!isFilterMode && canRank && view === 'mix' && (
                         <ImpressionProbe surface="slider">
@@ -266,26 +340,29 @@ export function LocalFeed() {
                 </div>
             )}
 
-            {/* 表示ビュー切替: おまかせ（バブル） / トピック別 */}
-            {!isFilterMode && articles.length > 0 && (
-                <div className="mb-3 inline-flex items-center rounded-lg border border-border bg-card p-0.5" role="group" aria-label="表示ビュー">
-                    {([
-                        { id: 'mix', label: 'おまかせ' },
-                        { id: 'topics', label: 'トピック別' },
-                    ] as { id: 'mix' | 'topics'; label: string }[]).map(v => (
-                        <button
-                            key={v.id}
-                            onClick={() => changeView(v.id)}
-                            aria-pressed={view === v.id}
-                            className={`h-7 px-3 text-[12px] font-medium rounded-md transition-colors ${view === v.id
-                                ? 'bg-accent text-accent-foreground'
-                                : 'text-muted-foreground hover:text-foreground'}`}
-                        >
-                            {v.label}
-                        </button>
-                    ))}
-                </div>
-            )}
+            {/* 表示ビュー切替: おまかせ（バブル） / トピック別 ＋ 2画面/3D地図切替 */}
+            <div className="mb-3 flex items-center justify-between gap-2 flex-wrap">
+                {!isFilterMode && articles.length > 0 ? (
+                    <div className="inline-flex items-center rounded-lg border border-border bg-card p-0.5" role="group" aria-label="表示ビュー">
+                        {([
+                            { id: 'mix', label: 'おまかせ' },
+                            { id: 'topics', label: 'トピック別' },
+                        ] as { id: 'mix' | 'topics'; label: string }[]).map(v => (
+                            <button
+                                key={v.id}
+                                onClick={() => changeView(v.id)}
+                                aria-pressed={view === v.id}
+                                className={`h-7 px-3 text-[12px] font-medium rounded-md transition-colors cursor-pointer ${view === v.id
+                                    ? 'bg-accent text-accent-foreground'
+                                    : 'text-muted-foreground hover:text-foreground'}`}
+                            >
+                                {v.label}
+                            </button>
+                        ))}
+                    </div>
+                ) : <div />}
+                {articles.length > 0 && layoutSwitcher}
+            </div>
 
             {/* 記事パック未取得（初回・オフライン） */}
             {articles.length === 0 && (
@@ -350,6 +427,9 @@ export function LocalFeed() {
                     seenIds={seenIds}
                     dismissedIds={dismissedIds}
                     onCategoryClick={(cat) => router.push(`/?category=${encodeURIComponent(cat)}`)}
+                    onArticleSelect={isSplitActive ? setSelectedArticleId : undefined}
+                    selectedArticleId={isSplitActive ? selectedArticleId : null}
+                    compactCols={isSplitActive}
                 />
             )}
 
@@ -360,6 +440,9 @@ export function LocalFeed() {
                         seenIds={seenIds}
                         dismissedIds={dismissedIds}
                         onCategoryClick={(cat) => router.push(`/?category=${encodeURIComponent(cat)}`)}
+                        onArticleSelect={isSplitActive ? setSelectedArticleId : undefined}
+                        selectedArticleId={isSplitActive ? selectedArticleId : null}
+                        compactCols={isSplitActive}
                     />
                 ) : (
                     <BubbleFeedLayout
@@ -369,9 +452,32 @@ export function LocalFeed() {
                         bubbleMode={isFilterMode || !canRank ? 'none' : 'vector'}
                         filterStrength={strength}
                         selectedCategory={selectedCategory}
+                        onArticleSelect={isSplitActive ? setSelectedArticleId : undefined}
+                        selectedArticleId={isSplitActive ? selectedArticleId : null}
+                        compactCols={isSplitActive}
                     />
                 )
             )}
+        </div>
+    )
+
+    if (isSplitActive) {
+        return (
+            <DualSplitShell
+                primarySide={primarySide}
+                onTogglePrimarySide={() => setPrimarySide(primarySide === 'right' ? 'left' : 'right')}
+                selectedArticleId={selectedArticleId}
+                onSelectArticle={setSelectedArticleId}
+                articles={visibleArticles}
+                onCategoryFilter={(cat) => router.push(`/?category=${encodeURIComponent(cat)}`)}
+                primaryContent={feedBody}
+            />
+        )
+    }
+
+    return (
+        <div className="max-w-7xl mx-auto p-4 md:p-8">
+            {feedBody}
         </div>
     )
 }

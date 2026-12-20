@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Separator } from '@/components/ui/separator'
-import { LayoutDashboard, Newspaper, Settings, Activity, History, LogOut, ShieldCheck } from 'lucide-react'
+import { LayoutDashboard, Newspaper, Settings, Activity, History, LogOut, ShieldCheck, PanelLeftOpen, PanelLeftClose } from 'lucide-react'
 import { HealthStats } from '@/lib/types'
 import { DateFilterClient } from '@/components/date-filter-client'
 import { SidebarSearch } from '@/components/sidebar-search'
@@ -14,6 +14,7 @@ import { computeHealthStats } from '@/lib/client/health-local'
 import { INTERACTION_EVENT } from '@/lib/client/interactions'
 import { SYNCED_EVENT } from '@/lib/client/sync'
 import { checkIsAdmin } from '@/lib/client/admin'
+import { useLayoutPrefs } from '@/lib/client/layout-prefs'
 
 const NAV_ITEMS = [
     { href: '/', label: 'ニュース', icon: Newspaper },
@@ -24,8 +25,17 @@ const NAV_ITEMS = [
 
 export function AppSidebar({ userEmail }: { userEmail: string }) {
     const pathname = usePathname()
+    const { layoutMode } = useLayoutPrefs()
+    const [manualExpand, setManualExpand] = useState(false)
     const [healthStats, setHealthStats] = useState<HealthStats | null>(null)
     const [isAdmin, setIsAdmin] = useState(false)
+
+    const isDualModeOnHome = pathname === '/' && (layoutMode === 'split' || layoutMode === 'map')
+    const isRail = isDualModeOnHome && !manualExpand
+
+    useEffect(() => {
+        if (!isDualModeOnHome) setManualExpand(false)
+    }, [isDualModeOnHome])
 
     // 運営（管理者）だけに「運営」リンクを出す。判定はDB側RPCで行う。
     useEffect(() => {
@@ -60,17 +70,90 @@ export function AppSidebar({ userEmail }: { userEmail: string }) {
         return 'text-rose-600'
     }
 
+    const navItems = [...NAV_ITEMS, ...(isAdmin ? [{ href: '/admin', label: '運営', icon: ShieldCheck }] : [])]
+
+    if (isRail) {
+        return (
+            <aside className="w-[60px] border-r border-border bg-sidebar hidden md:flex flex-col items-center py-3 h-full shrink-0 gap-2">
+                <Link
+                    href="/"
+                    title="OwnNews"
+                    className="w-9 h-9 rounded-xl bg-primary text-primary-foreground flex items-center justify-center font-black text-base tracking-tight hover:opacity-90 transition-opacity"
+                >
+                    O
+                </Link>
+                <button
+                    type="button"
+                    onClick={() => setManualExpand(true)}
+                    title="サイドバーを展開"
+                    aria-label="サイドバーを展開"
+                    className="w-9 h-8 rounded-lg flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-secondary transition-colors cursor-pointer"
+                >
+                    <PanelLeftOpen className="w-4 h-4" />
+                </button>
+
+                <Separator className="w-7 bg-border my-1" />
+
+                <nav className="flex flex-col items-center gap-1.5 flex-1">
+                    {navItems.map(({ href, label, icon: Icon }) => {
+                        const active = href === '/' ? pathname === '/' : pathname.startsWith(href)
+                        return (
+                            <Link
+                                key={href}
+                                href={href}
+                                title={label}
+                                aria-label={label}
+                                className={`w-10 h-10 rounded-xl flex items-center justify-center transition-colors ${active
+                                    ? 'bg-accent text-accent-foreground'
+                                    : 'text-muted-foreground hover:text-foreground hover:bg-secondary'
+                                    }`}
+                            >
+                                <Icon className="h-[18px] w-[18px]" />
+                            </Link>
+                        )
+                    })}
+                </nav>
+
+                {healthStats && (
+                    <Link
+                        href="/dashboard"
+                        title={`多様性スコア: ${healthStats.diversity_score}/100`}
+                        className="mt-auto w-10 py-1.5 rounded-lg bg-card border border-border flex flex-col items-center hover:border-primary/40 transition-colors"
+                    >
+                        <Activity className="w-3 h-3 text-muted-foreground mb-0.5" />
+                        <span className={`text-[11px] font-bold leading-none tnum ${getScoreColor(healthStats.diversity_score)}`}>
+                            {healthStats.diversity_score}
+                        </span>
+                    </Link>
+                )}
+            </aside>
+        )
+    }
+
     return (
-        <aside className="w-60 border-r border-border bg-sidebar hidden md:flex flex-col h-full">
-            <div className="px-5 pt-5 pb-3">
-                <h1 className="text-xl font-bold tracking-tight text-primary">OwnNews</h1>
-                <p className="text-[10px] text-muted-foreground mt-0.5">情報的健康を保つニュース</p>
+        <aside className="w-60 border-r border-border bg-sidebar hidden md:flex flex-col h-full shrink-0">
+            <div className="px-5 pt-5 pb-3 flex items-start justify-between gap-2">
+                <div>
+                    <h1 className="text-xl font-bold tracking-tight text-primary">OwnNews</h1>
+                    <p className="text-[10px] text-muted-foreground mt-0.5">情報的健康を保つニュース</p>
+                </div>
+                {isDualModeOnHome && (
+                    <button
+                        type="button"
+                        onClick={() => setManualExpand(false)}
+                        title="レール表示に折りたたむ"
+                        aria-label="レール表示に折りたたむ"
+                        className="mt-0.5 w-7 h-7 rounded-lg flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-secondary transition-colors cursor-pointer shrink-0"
+                    >
+                        <PanelLeftClose className="w-4 h-4" />
+                    </button>
+                )}
             </div>
 
             <ScrollArea className="flex-1 px-3 py-1">
                 <div className="space-y-4">
                     <nav className="space-y-0.5">
-                        {[...NAV_ITEMS, ...(isAdmin ? [{ href: '/admin', label: '運営', icon: ShieldCheck }] : [])].map(({ href, label, icon: Icon }) => {
+                        {navItems.map(({ href, label, icon: Icon }) => {
                             const active = href === '/' ? pathname === '/' : pathname.startsWith(href)
                             return (
                                 <Link

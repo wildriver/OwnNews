@@ -5,9 +5,9 @@
 // 端末内の埋め込みで行うため、サーバー往復ゼロ＝高速。
 // キャッシュに無い記事（直リンク等）だけ /api/article/[id] で軽量フォールバック取得する。
 
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import Link from 'next/link'
-import { ArrowLeft, ExternalLink, Calendar, Tag, Loader2 } from 'lucide-react'
+import { ArrowLeft, ExternalLink, Calendar, Tag, Loader2, X, Maximize2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { SafeImage } from '@/components/safe-image'
@@ -20,6 +20,7 @@ import { getAllArticles } from '@/lib/client/store'
 import { PackArticle } from '@/lib/client/types'
 import { decodeEmb, cosine, GROUPING_THRESHOLD } from '@/lib/client/engine'
 import { recordInteraction, recordDwell } from '@/lib/client/interactions'
+import { openExternalArticle, ExternalOpenSide } from '@/lib/client/native-bridge'
 import { extractSourceName, stripHtml } from '@/lib/news'
 
 interface RelatedItem {
@@ -34,7 +35,23 @@ function sourceOf(a: { source?: string; link: string }): string {
     return a.source || extractSourceName(a.link)
 }
 
-export function ArticleDetail({ id }: { id: string }) {
+export interface ArticleDetailProps {
+    id: string
+    layout?: 'page' | 'pane' | 'modal'
+    onSelectArticle?: (articleId: string) => void
+    onClose?: () => void
+    externalSide?: ExternalOpenSide
+}
+
+export function ArticleDetail({
+    id,
+    layout = 'page',
+    onSelectArticle,
+    onClose,
+    externalSide,
+}: ArticleDetailProps) {
+    const isEmbedded = layout !== 'page'
+    const scrollerRef = useRef<HTMLDivElement>(null)
     const [article, setArticle] = useState<PackArticle | null>(null)
     const [pack, setPack] = useState<PackArticle[]>([])
     const [status, setStatus] = useState<'loading' | 'ready' | 'notfound'>('loading')
@@ -48,7 +65,7 @@ export function ArticleDetail({ id }: { id: string }) {
     // 閲覧時間・スクロール到達度の計測 → 離脱時に recordDwell（興味の強さ推定）
     useEffect(() => {
         if (status !== 'ready') return
-        const scroller = document.querySelector('main')
+        const scroller = isEmbedded ? scrollerRef.current : document.querySelector('main')
         let activeMs = 0
         let start = document.visibilityState === 'visible' ? performance.now() : 0
         let maxScroll = 0
@@ -82,10 +99,12 @@ export function ArticleDetail({ id }: { id: string }) {
             scroller?.removeEventListener('scroll', onScroll)
             finalize()  // ページ遷移（アンマウント）で確定
         }
-    }, [id, status])
+    }, [id, status, isEmbedded])
 
     useEffect(() => {
         let cancelled = false
+        setStatus('loading')
+        scrollerRef.current?.scrollTo({ top: 0 })
         const load = async () => {
             const all = await getAllArticles()
             if (cancelled) return
@@ -159,7 +178,7 @@ export function ArticleDetail({ id }: { id: string }) {
 
     if (status === 'loading') {
         return (
-            <div className="min-h-screen flex items-center justify-center text-muted-foreground">
+            <div className={`${isEmbedded ? 'h-full' : 'min-h-screen'} flex items-center justify-center text-muted-foreground`}>
                 <Loader2 className="h-6 w-6 animate-spin" />
             </div>
         )
@@ -167,13 +186,34 @@ export function ArticleDetail({ id }: { id: string }) {
 
     if (status === 'notfound' || !article) {
         return (
-            <div className="min-h-screen flex flex-col items-center justify-center gap-3 text-muted-foreground">
+            <div className={`${isEmbedded ? 'h-full p-6' : 'min-h-screen'} flex flex-col items-center justify-center gap-3 text-muted-foreground`}>
                 <p className="text-sm">記事が見つかりませんでした</p>
-                <Button variant="outline" size="sm" asChild className="border-border">
-                    <Link href="/"><ArrowLeft className="w-4 h-4 mr-2" />一覧に戻る</Link>
-                </Button>
+                {isEmbedded && onClose ? (
+                    <Button variant="outline" size="sm" onClick={onClose} className="border-border">
+                        <X className="w-4 h-4 mr-2" />閉じる
+                    </Button>
+                ) : (
+                    <Button variant="outline" size="sm" asChild className="border-border">
+                        <Link href="/"><ArrowLeft className="w-4 h-4 mr-2" />一覧に戻る</Link>
+                    </Button>
+                )}
             </div>
         )
+    }
+
+    const handleRelatedClick = (targetId: string) => (e: React.MouseEvent) => {
+        if (!onSelectArticle) return
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return
+        e.preventDefault()
+        onSelectArticle(targetId)
+    }
+
+    const handleExternalClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
+        const handled = openExternalArticle(article.link, {
+            articleId: article.id,
+            side: externalSide ?? 'modal',
+        })
+        if (handled) e.preventDefault()
     }
 
     const categories = (article.category || '').split(',').map(c => c.trim()).filter(Boolean)
@@ -188,22 +228,56 @@ export function ArticleDetail({ id }: { id: string }) {
     const hasNutrients = f > 0 || c > 0 || p > 0 || e > 0 || i > 0
 
     return (
-        <div className="min-h-screen bg-background text-foreground py-8 px-4">
-            <div className="max-w-3xl xl:max-w-6xl mx-auto">
-                <header className="mb-6 flex items-center justify-between gap-3">
-                    <Button variant="ghost" size="sm" asChild className="text-muted-foreground hover:text-foreground pl-0">
-                        <Link href="/">
-                            <ArrowLeft className="w-4 h-4 mr-2" />
-                            一覧に戻る
-                        </Link>
-                    </Button>
-                    <BookmarkButton articleId={article.id} />
-                </header>
+        <div
+            ref={scrollerRef}
+            className={isEmbedded
+                ? 'h-full overflow-y-auto bg-background text-foreground'
+                : 'min-h-screen bg-background text-foreground py-8 px-4'}
+        >
+            <div className={isEmbedded ? 'px-4 py-3 md:px-5 md:py-4' : 'max-w-3xl xl:max-w-6xl mx-auto'}>
+                {isEmbedded ? (
+                    <header className="sticky top-0 z-10 -mx-4 -mt-3 mb-4 md:-mx-5 md:-mt-4 px-4 py-2.5 md:px-5 bg-background/95 backdrop-blur border-b border-border flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-semibold text-muted-foreground truncate">
+                            {layout === 'modal' ? '記事詳細' : '詳細ビュー'} · {sourceOf(article)}
+                        </span>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                            <BookmarkButton articleId={article.id} />
+                            <Button variant="ghost" size="icon" asChild className="h-8 w-8 text-muted-foreground hover:text-foreground" title="全画面で開く">
+                                <Link href={`/article/${article.id}`} aria-label="全画面で開く">
+                                    <Maximize2 className="w-3.5 h-3.5" />
+                                </Link>
+                            </Button>
+                            {onClose && (
+                                <Button
+                                    variant="ghost"
+                                    size="icon"
+                                    onClick={onClose}
+                                    className="h-8 w-8 text-muted-foreground hover:text-foreground"
+                                    aria-label="閉じる"
+                                >
+                                    <X className="w-4 h-4" />
+                                </Button>
+                            )}
+                        </div>
+                    </header>
+                ) : (
+                    <header className="mb-6 flex items-center justify-between gap-3">
+                        <Button variant="ghost" size="sm" asChild className="text-muted-foreground hover:text-foreground pl-0">
+                            <Link href="/">
+                                <ArrowLeft className="w-4 h-4 mr-2" />
+                                一覧に戻る
+                            </Link>
+                        </Button>
+                        <BookmarkButton articleId={article.id} />
+                    </header>
+                )}
 
-                <article className="space-y-8">
-                    {/* 横長画面では2カラム: 左=本文と反応 / 右=栄養素とみんなの反応 */}
-                    <div className="space-y-8 xl:space-y-0 xl:grid xl:grid-cols-[minmax(0,1fr)_360px] xl:gap-6 xl:items-start">
-                        <div className="space-y-8 min-w-0">
+                <article className={isEmbedded ? 'space-y-5' : 'space-y-8'}>
+                    {/* 横長ページでは2カラム、組み込み（ペイン/モーダル）では1カラム */}
+                    <div className={isEmbedded
+                        ? 'space-y-5'
+                        : 'space-y-8 xl:space-y-0 xl:grid xl:grid-cols-[minmax(0,1fr)_360px] xl:gap-6 xl:items-start'}>
+                        <div className={isEmbedded ? 'space-y-5 min-w-0' : 'space-y-8 min-w-0'}>
 
                     <div className="space-y-4">
                         <div className="flex flex-wrap gap-2">
@@ -219,7 +293,7 @@ export function ArticleDetail({ id }: { id: string }) {
                             )}
                         </div>
 
-                        <h1 className="text-2xl md:text-3xl font-bold leading-tight text-foreground">
+                        <h1 className={isEmbedded ? 'text-xl font-bold leading-snug text-foreground' : 'text-2xl md:text-3xl font-bold leading-tight text-foreground'}>
                             {article.title}
                         </h1>
 
@@ -255,12 +329,12 @@ export function ArticleDetail({ id }: { id: string }) {
                     )}
 
                     {/* 概要はごく短い抜粋（スニペット）に留め、本文は配信元へ誘導する */}
-                    <div className="bg-card border border-border rounded-xl p-6 md:p-8">
-                        <h2 className="text-xl font-bold text-foreground mb-4">概要</h2>
-                        <p className="text-zinc-700 leading-relaxed text-lg whitespace-pre-wrap">
+                    <div className={`bg-card border border-border rounded-xl ${isEmbedded ? 'p-4' : 'p-6 md:p-8'}`}>
+                        <h2 className={`${isEmbedded ? 'text-base mb-2' : 'text-xl mb-4'} font-bold text-foreground`}>概要</h2>
+                        <p className={`text-zinc-700 leading-relaxed whitespace-pre-wrap ${isEmbedded ? 'text-[14px]' : 'text-lg'}`}>
                             {stripHtml(article.summary).slice(0, 120)}…
                         </p>
-                        <p className="mt-3 text-[12px] text-muted-foreground">
+                        <p className="mt-2.5 text-[12px] text-muted-foreground">
                             続きは配信元（{sourceOf(article)}）の元記事でお読みください。
                         </p>
                     </div>
@@ -268,9 +342,9 @@ export function ArticleDetail({ id }: { id: string }) {
                     {/* この記事への反応（1タップの主観表明）— 栄養素より先に */}
                     <ReactionBar articleId={article.id} />
 
-                    <div className="flex justify-center pt-4">
+                    <div className={`flex justify-center ${isEmbedded ? 'pt-1' : 'pt-4'}`}>
                         <Button variant="outline" size="lg" asChild className="bg-accent border-primary/25 text-primary hover:bg-accent hover:text-accent-foreground gap-2 w-full max-w-sm">
-                            <a href={article.link} target="_blank" rel="noopener noreferrer">
+                            <a href={article.link} target="_blank" rel="noopener noreferrer" onClick={handleExternalClick}>
                                 <ExternalLink className="w-5 h-5" />
                                 元の記事を読む（{sourceOf(article)}）
                             </a>
@@ -279,18 +353,18 @@ export function ArticleDetail({ id }: { id: string }) {
 
                         </div>
 
-                        <aside className="space-y-6 min-w-0">
+                        <aside className={isEmbedded ? 'space-y-4 min-w-0' : 'space-y-6 min-w-0'}>
                     {/* 栄養素 */}
-                    <div className="bg-card border border-border rounded-xl p-6">
-                        <h2 className="text-xl font-bold text-foreground mb-4 flex items-center gap-2">
+                    <div className={`bg-card border border-border rounded-xl ${isEmbedded ? 'p-4' : 'p-6'}`}>
+                        <h2 className={`${isEmbedded ? 'text-base mb-2' : 'text-xl mb-4'} font-bold text-foreground flex items-center gap-2`}>
                             <span className="text-primary">⚡</span> ニュースの栄養素
                         </h2>
                         {hasNutrients ? (
                             <>
-                                <p className="text-sm text-muted-foreground mb-6">
+                                <p className={`${isEmbedded ? 'text-[12px] mb-3' : 'text-sm mb-6'} text-muted-foreground`}>
                                     この記事に含まれる要素を5つの観点で分析しました。
                                 </p>
-                                <div className="h-[300px] w-full">
+                                <div className={`${isEmbedded ? 'h-[240px]' : 'h-[300px]'} w-full`}>
                                     <ClientNutrientRadar fact={f} context={c} perspective={p} emotion={e} immediacy={i} />
                                 </div>
                                 <div className="grid grid-cols-2 md:grid-cols-5 gap-2 mt-4 text-xs text-muted-foreground text-center">
@@ -321,7 +395,7 @@ export function ArticleDetail({ id }: { id: string }) {
                             </h3>
                             <div className="grid gap-3">
                                 {sameGroup.map((src) => (
-                                    <Link key={src.id} href={`/article/${src.id}`}
+                                    <Link key={src.id} href={`/article/${src.id}`} onClick={handleRelatedClick(src.id)}
                                         className="p-3 rounded-lg bg-card border border-border flex items-center justify-between hover:bg-secondary transition-colors">
                                         <div className="flex flex-col">
                                             <div className="flex items-center gap-2 mb-1">
@@ -347,7 +421,7 @@ export function ArticleDetail({ id }: { id: string }) {
                             </h3>
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                 {similar.map((src) => (
-                                    <Link key={src.id} href={`/article/${src.id}`}
+                                    <Link key={src.id} href={`/article/${src.id}`} onClick={handleRelatedClick(src.id)}
                                         className="group p-4 rounded-xl bg-card border border-border hover:border-primary/30 transition-all">
                                         <span className="text-xs text-muted-foreground uppercase mb-2 block">{sourceOf(src)}</span>
                                         <h4 className="text-sm font-medium text-zinc-700 line-clamp-2 group-hover:text-primary transition-colors">
@@ -367,7 +441,7 @@ export function ArticleDetail({ id }: { id: string }) {
                             </h3>
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                 {categoryArticles.map((src) => (
-                                    <Link key={src.id} href={`/article/${src.id}`}
+                                    <Link key={src.id} href={`/article/${src.id}`} onClick={handleRelatedClick(src.id)}
                                         className="group p-4 rounded-xl bg-emerald-50/60 border border-emerald-200/60 hover:border-emerald-200 transition-all">
                                         <span className="text-xs text-muted-foreground uppercase mb-2 block">{sourceOf(src)}</span>
                                         <h4 className="text-sm font-medium text-zinc-700 line-clamp-2 group-hover:text-emerald-600 transition-colors">
