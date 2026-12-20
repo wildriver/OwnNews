@@ -22,6 +22,7 @@ export interface MapArticleItem {
     sourceColor?: string
     isCrossGenre?: boolean
     affinityPct?: number
+    isSearchHit?: boolean
 }
 
 export interface MapGenreNode {
@@ -62,6 +63,8 @@ const MAX_SUB_TOPICS = 11
 const MIN_GENRE_WEIGHT = 5.5
 const MAX_GENRE_WEIGHT = 26
 const SERENDIPITY_ID = '__serendipity__'
+export const SEARCH_GENRE_ID = '__search__'
+export const SEARCH_GENRE_COLOR = '#0F766E'
 const COMFORT_MAX_CARD_AREA = 48000
 
 export function primaryCat(a: PackArticle): string {
@@ -165,7 +168,8 @@ export function buildNewsMapGenres(
     filterStrength: number,
     seenIds: Set<string>,
     dismissedIds: Set<string>,
-    maxGenres = 10
+    maxGenres = 10,
+    pinGenreId?: string | null
 ): MapGenreNode[] {
     const candidates = articles.filter(a => !seenIds.has(a.id) && !dismissedIds.has(a.id))
     if (candidates.length === 0) return []
@@ -408,6 +412,12 @@ export function buildNewsMapGenres(
     const reserveSeren = scoredGenres.length >= 2
     const primarySlots = reserveSeren ? Math.max(1, maxGenres - 1) : maxGenres
     const picked = scoredGenres.slice(0, primarySlots)
+    if (pinGenreId && !picked.some(g => g.id === pinGenreId)) {
+        const pinned = scoredGenres.find(g => g.id === pinGenreId)
+        if (pinned && picked.length > 0) {
+            picked[picked.length - 1] = pinned
+        }
+    }
     const usedLeadIds = new Set(picked.map(g => g.articles[0]?.article.id).filter(Boolean))
 
     // 偏食予防（セレンディピティ枠）: 選ばれていないカテゴリ＋深い層の未読から抽出
@@ -919,4 +929,289 @@ export function buildTopicDiveItems(
     }))
 
     return [anchorItem, ...relItems]
+}
+
+/**
+ * キーワード検索に一致する記事一覧を返す（3D地図の検索フォーカス用）。
+ * タイトル・概要・キーワードの部分一致。既読も含め、dismissed のみ除外。
+ * タイトル・タグ一致を概要のみ一致より優先し、同点時は収集日時降順。
+ */
+export function matchSearchPackArticles(
+    articles: PackArticle[],
+    q: string,
+    dismissedIds: Set<string>
+): PackArticle[] {
+    const query = q.trim().toLowerCase()
+    if (!query) return []
+
+    const scored: { a: PackArticle; rank: number; time: string }[] = []
+    for (const a of articles) {
+        if (dismissedIds.has(a.id)) continue
+        const titleLow = (a.title || '').toLowerCase()
+        const tags = (a.category_minor || []).map(k => k.toLowerCase())
+        const summaryLow = (a.summary || '').toLowerCase()
+
+        const hitTitle = titleLow.includes(query)
+        const hitExactTag = tags.some(t => t === query)
+        const hitTag = hitExactTag || tags.some(t => t.includes(query))
+        const hitSummary = summaryLow.includes(query)
+        if (!hitTitle && !hitTag && !hitSummary) continue
+
+        const rank = (hitTitle ? 4 : 0) + (hitExactTag ? 3 : hitTag ? 2 : 0) + (hitSummary ? 1 : 0)
+        scored.push({ a, rank, time: a.collected_at || a.published || '' })
+    }
+
+    scored.sort((x, y) => {
+        if (y.rank !== x.rank) return y.rank - x.rank
+        return y.time.localeCompare(x.time)
+    })
+    return scored.map(x => x.a)
+}
+
+/**
+ * キーワード検索のヒット記事群を、3D地図上でフォーカス可能な合成ジャンルノードに変換する。
+ */
+export function buildSearchGenreNode(
+    query: string,
+    hits: PackArticle[],
+    userVector: number[] | null
+): MapGenreNode | null {
+    const trimmed = query.trim()
+    if (!trimmed || hits.length === 0) return null
+
+    const items: MapArticleItem[] = hits.map((a, idx) => {
+        const cat = primaryCat(a)
+        const emb = a.emb ? decodeEmb(a.emb) : null
+        const soc = socialScore(a)
+        const matchPct = userVector && emb
+            ? Math.round(clamp(cosine(userVector, emb), 0, 1) * 100)
+            : Math.min(99, Math.round(50 + Math.log1p(soc) * 12))
+        return {
+            article: a,
+            tier: idx === 0 ? 'lead' : 'sub',
+            matchPct,
+            papers: 1,
+            simToLead: idx === 0 ? 1 : 0,
+            social: soc,
+            weight: idx === 0 ? 1.85 : 1.25,
+            sourceGenre: cat,
+            sourceColor: genreColorForCategory(cat, 'out'),
+            isCrossGenre: false,
+            isSearchHit: true,
+        }
+    })
+
+    return {
+        id: SEARCH_GENRE_ID,
+        name: `🔎 「${trimmed}」`,
+        kind: 'in',
+        color: SEARCH_GENRE_COLOR,
+        weight: MAX_GENRE_WEIGHT,
+        shareLabel: `検索 ${hits.length}件`,
+        totalUnread: hits.length,
+        articles: items,
+    }
+}
+
+export interface SearchFocusResult {
+    items: MapArticleItem[]
+    hitCount: number
+    crossCount: number
+    totalPages: number
+    safePage: number
+}
+
+/**
+ * 検索フォーカス領域内のカード一覧を構築する。
+ * - ヒット記事をページングして表示し、1ページ目（pageSize）に余り枠がある場合は
+ *   重心ベクトル／キーワード・バイグラム類似度で関連・他ジャンル波及記事を最大4件補完する。
+ */
+export function buildSearchFocusItems(
+    hits: PackArticle[],
+    allArticles: PackArticle[],
+    userVector: number[] | null,
+    dismissedIds: Set<string>,
+    pageSize: number,
+    page: number,
+    depth: number
+): SearchFocusResult {
+    const safePageSize = Math.max(1, pageSize)
+    const totalPages = Math.max(1, Math.ceil(hits.length / safePageSize))
+    const safePage = Math.min(Math.max(0, page), totalPages - 1)
+    const pageHits = hits.slice(safePage * safePageSize, (safePage + 1) * safePageSize)
+
+    const hitItems: MapArticleItem[] = pageHits.map((a, idx) => {
+        const cat = primaryCat(a)
+        const emb = a.emb ? decodeEmb(a.emb) : null
+        const soc = socialScore(a)
+        const isLead = safePage === 0 && idx === 0
+        const matchPct = userVector && emb
+            ? Math.round(clamp(cosine(userVector, emb), 0, 1) * 100)
+            : Math.min(99, Math.round(50 + Math.log1p(soc) * 12))
+        return {
+            article: a,
+            tier: isLead ? 'lead' : 'sub',
+            matchPct,
+            papers: 1,
+            simToLead: isLead ? 1 : 0,
+            social: soc,
+            weight: isLead ? (hits.length <= 3 ? 2.1 : 1.85) : 1.25,
+            sourceGenre: cat,
+            sourceColor: genreColorForCategory(cat, 'out'),
+            isCrossGenre: false,
+            isSearchHit: true,
+        }
+    })
+
+    const relItems: MapArticleItem[] = []
+    let crossCount = 0
+    const relBudget = safePage === 0 && hits.length < safePageSize
+        ? Math.min(4, safePageSize - hits.length)
+        : 0
+
+    if (relBudget > 0 && hits.length > 0) {
+        void depth
+        const hitIdSet = new Set(hits.map(h => h.id))
+        const hitGenreSet = new Set(hits.map(primaryCat))
+        const usedTitleKeys = new Set(hits.map(h => normalizeTitleKey(h.title)).filter(Boolean))
+
+        // 重心埋め込み（emb がある場合）
+        let centroid: Float32Array | null = null
+        let embCount = 0
+        for (const h of hits) {
+            if (!h.emb) continue
+            const v = decodeEmb(h.emb)
+            if (!centroid) centroid = new Float32Array(v.length)
+            for (let i = 0; i < v.length && i < centroid.length; i++) {
+                centroid[i] += v[i]
+            }
+            embCount++
+        }
+        if (centroid && embCount > 0) {
+            let normSq = 0
+            for (let i = 0; i < centroid.length; i++) normSq += centroid[i] * centroid[i]
+            const norm = Math.sqrt(normSq) || 1
+            for (let i = 0; i < centroid.length; i++) centroid[i] /= norm
+        }
+
+        const unionKw = new Set<string>()
+        const bgParts: string[] = []
+        for (const h of hits) {
+            for (const k of h.category_minor || []) unionKw.add(k.toLowerCase())
+            bgParts.push(stripTrailingSource(h.title))
+            bgParts.push((h.category_minor || []).join(' '))
+        }
+        const unionBg = extractBigrams(bgParts.join(' '))
+
+        interface SearchRelCand {
+            a: PackArticle
+            cat: string
+            isCrossGenre: boolean
+            hasEmb: boolean
+            embSim: number
+            affinity: number
+            titleKey: string
+            userSim: number
+            soc: number
+        }
+
+        const cands: SearchRelCand[] = []
+        for (const b of allArticles) {
+            if (hitIdSet.has(b.id) || dismissedIds.has(b.id)) continue
+            const titleKey = normalizeTitleKey(b.title)
+            if (titleKey && usedTitleKeys.has(titleKey)) continue
+
+            const candEmb = b.emb ? decodeEmb(b.emb) : null
+            const hasEmb = !!(centroid && candEmb)
+            const embSim = hasEmb ? Math.max(0, cosine(centroid!, candEmb!)) : 0
+            const candKw = new Set((b.category_minor || []).map(k => k.toLowerCase()))
+            const kwSim = jaccardSet(unionKw, candKw)
+            const candBg = extractBigrams(`${stripTrailingSource(b.title)} ${(b.category_minor || []).join(' ')}`)
+            const bgSim = jaccardSet(unionBg, candBg)
+            const affinity = hasEmb
+                ? embSim * 0.78 + kwSim * 0.14 + bgSim * 0.08
+                : kwSim * 0.50 + bgSim * 0.50
+            if (hasEmb ? embSim < 0.42 : affinity < 0.10) continue
+
+            const cat = primaryCat(b)
+            const userSim = userVector && candEmb ? Math.max(0, cosine(userVector, candEmb)) : 0
+            cands.push({
+                a: b,
+                cat,
+                isCrossGenre: !hitGenreSet.has(cat),
+                hasEmb,
+                embSim,
+                affinity,
+                titleKey,
+                userSim,
+                soc: socialScore(b),
+            })
+        }
+
+        cands.sort((x, y) => y.affinity - x.affinity)
+
+        const picked: { cand: SearchRelCand; tag: MapRelTag }[] = []
+        const usedIds = new Set<string>(hitIdSet)
+        const tryPick = (cand: SearchRelCand, tag: MapRelTag): boolean => {
+            if (picked.length >= relBudget) return false
+            if (usedIds.has(cand.a.id)) return false
+            if (cand.titleKey && usedTitleKeys.has(cand.titleKey)) return false
+            usedIds.add(cand.a.id)
+            if (cand.titleKey) usedTitleKeys.add(cand.titleKey)
+            picked.push({ cand, tag })
+            return true
+        }
+
+        const crossThreshold = (c: SearchRelCand) => (c.hasEmb ? c.embSim >= 0.50 : c.affinity >= 0.14)
+
+        // 1. 他ジャンルからの波及記事を最大2件
+        let crossAdded = 0
+        for (const c of cands) {
+            if (crossAdded >= 2 || picked.length >= relBudget) break
+            if (!c.isCrossGenre || !crossThreshold(c)) continue
+            if (tryPick(c, '波及')) crossAdded++
+        }
+
+        // 2. 背景・別視点を各最大1件
+        const ctxCand = cands.find(c => (c.a.context_score ?? 0) >= 65 && !usedIds.has(c.a.id) && (!c.titleKey || !usedTitleKeys.has(c.titleKey)))
+        if (ctxCand) tryPick(ctxCand, '背景')
+        const perspCand = cands.find(c => (c.a.perspective_score ?? 0) >= 65 && !usedIds.has(c.a.id) && (!c.titleKey || !usedTitleKeys.has(c.titleKey)))
+        if (perspCand) tryPick(perspCand, '別視点')
+
+        // 3. 残枠を関連度降順で埋める
+        for (const c of cands) {
+            if (picked.length >= relBudget) break
+            const tag: MapRelTag = c.isCrossGenre && crossThreshold(c)
+                ? '波及'
+                : classifyRelTag(c.a, c.embSim)
+            tryPick(c, tag)
+        }
+
+        picked.forEach(({ cand, tag }, idx) => {
+            if (cand.isCrossGenre) crossCount++
+            relItems.push({
+                article: cand.a,
+                tier: 'rel',
+                matchPct: Math.round(clamp(cand.userSim, 0, 1) * 100),
+                papers: 1,
+                tag,
+                simToLead: cand.hasEmb ? cand.embSim : clamp(cand.affinity * 1.45, 0, 0.95),
+                social: cand.soc,
+                weight: idx < 2 ? 1.15 : 0.95,
+                sourceGenre: cand.cat,
+                sourceColor: genreColorForCategory(cand.cat, 'out'),
+                isCrossGenre: cand.isCrossGenre,
+                affinityPct: Math.round(clamp(cand.hasEmb ? cand.embSim : Math.min(0.95, cand.affinity * 1.45), 0, 1) * 100),
+                isSearchHit: false,
+            })
+        })
+    }
+
+    return {
+        items: [...hitItems, ...relItems],
+        hitCount: hitItems.length,
+        crossCount,
+        totalPages,
+        safePage,
+    }
 }

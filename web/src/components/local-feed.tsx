@@ -37,6 +37,21 @@ function todayLabel(): string {
     return `${d.getMonth() + 1}月${d.getDate()}日（${days[d.getDay()]}）`
 }
 
+function toJSTDate(d: Date): string {
+    return d.toLocaleDateString('sv-SE', { timeZone: 'Asia/Tokyo' })
+}
+
+function formatDateFilterLabel(dateFrom: string | null, dateTo: string | null): string | null {
+    if (!dateFrom && !dateTo) return null
+    const now = new Date()
+    const today = toJSTDate(now)
+    const yesterday = toJSTDate(new Date(now.getTime() - 86400000))
+    if (dateFrom === today && dateTo === today) return '今日'
+    if (dateFrom === yesterday && dateTo === yesterday) return '昨日'
+    if (dateFrom && dateFrom === dateTo) return dateFrom
+    return `${dateFrom || '…'} 〜 ${dateTo || '…'}`
+}
+
 export function LocalFeed() {
     const searchParams = useSearchParams()
     const router = useRouter()
@@ -219,8 +234,38 @@ export function LocalFeed() {
         }
     }
 
+    const clearFilterParams = useCallback((keys: string[]) => {
+        const params = new URLSearchParams(searchParams.toString())
+        for (const k of keys) params.delete(k)
+        const qs = params.toString()
+        router.push(qs ? `/?${qs}` : '/')
+    }, [searchParams, router])
+
+    const dateLabel = useMemo(
+        () => formatDateFilterLabel(dateFrom, dateTo),
+        [dateFrom, dateTo]
+    )
+
+    const mapBaseArticles = useMemo(() => {
+        let base = visibleArticles
+        if (selectedCategory && excluded.size > 0) {
+            const seen = new Set(base.map(a => a.id))
+            const extras = articles.filter(a => !seen.has(a.id) && (a.category || '').includes(selectedCategory))
+            if (extras.length > 0) base = [...base, ...extras]
+        }
+        if (dateFrom) {
+            const fromMs = Date.parse(`${dateFrom}T00:00:00+09:00`)
+            base = base.filter(a => Date.parse(a.collected_at || '') >= fromMs)
+        }
+        if (dateTo) {
+            const toMs = Date.parse(`${dateTo}T00:00:00+09:00`) + 24 * 60 * 60 * 1000
+            base = base.filter(a => Date.parse(a.collected_at || '') < toMs)
+        }
+        return base
+    }, [articles, visibleArticles, selectedCategory, excluded, dateFrom, dateTo])
+
     const isSplitActive = layoutMode === 'split' && isWide
-    const isMapActive = layoutMode === 'map' && !isFilterMode && articles.length > 0
+    const isMapActive = layoutMode === 'map' && articles.length > 0
 
     const layoutModeOptions: { id: LayoutMode; label: string }[] = isWide
         ? [
@@ -277,13 +322,20 @@ export function LocalFeed() {
     if (isMapActive) {
         return (
             <FisheyeNewsMap
-                articles={visibleArticles}
+                articles={mapBaseArticles}
+                allArticles={articles}
                 userVector={vector}
                 filterStrength={strength}
                 onFilterStrengthChange={handleStrengthChange}
                 seenIds={seenIds}
                 dismissedIds={dismissedIds}
                 headerLeft={layoutSwitcher}
+                searchQuery={searchQuery}
+                selectedCategory={selectedCategory}
+                dateLabel={dateLabel}
+                onClearSearch={() => clearFilterParams(['q'])}
+                onClearCategory={() => clearFilterParams(['category'])}
+                onClearDate={() => clearFilterParams(['dateFrom', 'dateTo'])}
             />
         )
     }

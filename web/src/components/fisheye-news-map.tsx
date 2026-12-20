@@ -6,7 +6,7 @@
 // 周辺ジャンルは最小枠を保証した1枚タイル/リボンとして周囲に残り続ける。
 
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react'
-import { Image as ImageIcon, ImageOff } from 'lucide-react'
+import { Image as ImageIcon, ImageOff, X } from 'lucide-react'
 import { PackArticle } from '@/lib/client/types'
 import { useLayoutPrefs } from '@/lib/client/layout-prefs'
 import { useFontPrefs } from '@/lib/client/font-prefs'
@@ -15,7 +15,10 @@ import {
     MapArticleItem,
     MapRelTag,
     BspNode,
+    SEARCH_GENRE_ID,
     buildNewsMapGenres,
+    buildSearchFocusItems,
+    buildSearchGenreNode,
     buildSquarifyTree,
     buildTopicDiveItems,
     calcTargetWeights,
@@ -25,21 +28,30 @@ import {
     evalTreeRects,
     computeInnerTreemap,
     computeFocusCardCount,
+    matchSearchPackArticles,
 } from '@/lib/client/news-map'
 import { ArticleDetail } from '@/components/article-detail'
 import { ImpressionProbe } from '@/components/impression-probe'
+import { WatchTagChip } from '@/components/watch-tag-chip'
 import { noteOpenSurface } from '@/lib/client/events'
 import { triggerHaptic } from '@/lib/client/native-bridge'
 import { extractSourceName, stripHtml } from '@/lib/news'
 
 export interface FisheyeNewsMapProps {
     articles: PackArticle[]
+    allArticles?: PackArticle[]
     userVector: number[] | null
     filterStrength: number
     onFilterStrengthChange: (v: number) => void
     seenIds: Set<string>
     dismissedIds: Set<string>
     headerLeft?: React.ReactNode
+    searchQuery?: string | null
+    selectedCategory?: string | null
+    dateLabel?: string | null
+    onClearSearch?: () => void
+    onClearCategory?: () => void
+    onClearDate?: () => void
 }
 
 const PRESETS = [
@@ -154,11 +166,18 @@ function computeFocusHeaderMetrics(zoneW: number, zoneH: number, fontScale: numb
 
 export function FisheyeNewsMap({
     articles,
+    allArticles,
     userVector,
     filterStrength,
     seenIds,
     dismissedIds,
     headerLeft,
+    searchQuery,
+    selectedCategory,
+    dateLabel,
+    onClearSearch,
+    onClearCategory,
+    onClearDate,
 }: FisheyeNewsMapProps) {
     const { mapThumbs, setMapThumbs } = useLayoutPrefs()
     const { minSize: minFontSize, fontScale } = useFontPrefs()
@@ -188,6 +207,8 @@ export function FisheyeNewsMap({
     useEffect(() => { vpSizeRef.current = vpSize }, [vpSize])
     const prevGenreKeyRef = useRef<string | null>(null)
     const prevGenresRef = useRef<MapGenreNode[] | null>(null)
+    const prevSearchRef = useRef<string | null>(null)
+    const prevCategoryRef = useRef<string | null>(null)
 
     const markImgFailed = useCallback((id: string) => {
         setFailedImgIds(prev => {
@@ -249,10 +270,33 @@ export function FisheyeNewsMap({
         setGenrePage(0)
     }, [focusId])
 
-    const genres = useMemo(
-        () => buildNewsMapGenres(articles, userVector, filterStrength, seenIds, dismissedIds, 10),
-        [articles, userVector, filterStrength, seenIds, dismissedIds]
+    const searchPool = allArticles ?? articles
+    const trimmedQuery = (searchQuery || '').trim()
+    const trimmedCategory = (selectedCategory || '').trim()
+
+    const searchHits = useMemo(
+        () => trimmedQuery ? matchSearchPackArticles(searchPool, trimmedQuery, dismissedIds) : [],
+        [searchPool, trimmedQuery, dismissedIds]
     )
+
+    const genres = useMemo(() => {
+        const base = buildNewsMapGenres(
+            articles,
+            userVector,
+            filterStrength,
+            seenIds,
+            dismissedIds,
+            10,
+            trimmedCategory || null
+        )
+        if (trimmedQuery && searchHits.length > 0) {
+            const searchNode = buildSearchGenreNode(trimmedQuery, searchHits, userVector)
+            if (searchNode) {
+                return [searchNode, ...base.slice(0, 10)]
+            }
+        }
+        return base
+    }, [articles, userVector, filterStrength, seenIds, dismissedIds, trimmedCategory, trimmedQuery, searchHits])
 
     const genreKey = useMemo(() => genres.map(g => g.id).join('|'), [genres])
 
@@ -260,9 +304,10 @@ export function FisheyeNewsMap({
         const fg = genres.find(g => g.id === focusGenreId) || genres[0]
         const effectiveDepth = targetDepth ?? depthRef.current
         const isDiveTarget = effectiveDepth >= DIVE_DEPTH_THRESHOLD
-        const count = isDiveTarget ? Math.max(18, fg?.articles.length ?? 20) : (fg?.articles.length ?? 20)
+        const isSearchTarget = focusGenreId === SEARCH_GENRE_ID && effectiveDepth > 0.04
+        const count = (isDiveTarget || isSearchTarget) ? Math.max(18, fg?.articles.length ?? 20) : (fg?.articles.length ?? 20)
         const base = computeAdaptiveMaxShare(count, vpSizeRef.current.w, vpSizeRef.current.h, fontScale)
-        return isDiveTarget ? Math.max(0.76, base) : base
+        return (isDiveTarget || isSearchTarget) ? Math.max(0.76, base) : base
     }, [genres, fontScale])
 
     // ジャンル集合・ビューポートサイズ・文字サイズが変化したとき、フォーカスと重みを安全に初期化・更新
@@ -285,8 +330,9 @@ export function FisheyeNewsMap({
         setFocusId(nextFocus)
         const fg = genres.find(g => g.id === nextFocus) || genres[0]
         const isDiveTarget = depthRef.current >= DIVE_DEPTH_THRESHOLD
-        const baseShare = computeAdaptiveMaxShare(isDiveTarget ? Math.max(18, fg.articles.length) : fg.articles.length, vpSize.w, vpSize.h, fontScale)
-        const maxShare = isDiveTarget ? Math.max(0.76, baseShare) : baseShare
+        const isSearchTarget = nextFocus === SEARCH_GENRE_ID && depthRef.current > 0.04
+        const baseShare = computeAdaptiveMaxShare((isDiveTarget || isSearchTarget) ? Math.max(18, fg.articles.length) : fg.articles.length, vpSize.w, vpSize.h, fontScale)
+        const maxShare = (isDiveTarget || isSearchTarget) ? Math.max(0.76, baseShare) : baseShare
         const nextW = calcTargetWeights(genres, nextFocus, depthRef.current, maxShare)
         weightsRef.current = nextW
         setCurWeights(nextW)
@@ -416,10 +462,53 @@ export function FisheyeNewsMap({
     }, [animateTo, setDiveAnchor])
 
     const exitDiveToGenre = useCallback(() => {
+        const inSearch = focusIdRef.current === SEARCH_GENRE_ID
         setDiveAnchor(null)
         triggerHaptic('selection')
-        animateTo(focusIdRef.current, 0.45)
+        animateTo(focusIdRef.current, inSearch ? 0.68 : 0.45)
     }, [animateTo, setDiveAnchor])
+
+    // 検索語・カテゴリ絞り込みが変化したときのみ自動フォーカス（手動の俯瞰／他ジャンル移動を邪魔しない）
+    useEffect(() => {
+        const isInitialSearch = prevSearchRef.current === null
+        if (prevSearchRef.current !== trimmedQuery) {
+            const hadPrevSearch = !!(prevSearchRef.current && prevSearchRef.current.length > 0)
+            prevSearchRef.current = trimmedQuery
+            setDiveAnchor(null)
+            setGenrePage(0)
+            if (trimmedQuery && searchHits.length > 0) {
+                if (isInitialSearch) setDepthImmediate(SEARCH_GENRE_ID, 0.68)
+                else animateTo(SEARCH_GENRE_ID, 0.68)
+                return
+            }
+            if (!trimmedQuery && hadPrevSearch) {
+                const fallbackId = trimmedCategory && genres.some(g => g.id === trimmedCategory)
+                    ? trimmedCategory
+                    : (genres[0]?.id ?? null)
+                const nextDepth = trimmedCategory && genres.some(g => g.id === trimmedCategory) ? 0.52 : 0
+                animateTo(fallbackId, nextDepth)
+                return
+            }
+        }
+
+        const isInitialCat = prevCategoryRef.current === null
+        if (!trimmedQuery && prevCategoryRef.current !== trimmedCategory) {
+            const hadPrevCat = !!(prevCategoryRef.current && prevCategoryRef.current.length > 0)
+            prevCategoryRef.current = trimmedCategory
+            if (trimmedCategory && genres.some(g => g.id === trimmedCategory)) {
+                setDiveAnchor(null)
+                setGenrePage(0)
+                if (isInitialCat) setDepthImmediate(trimmedCategory, 0.52)
+                else animateTo(trimmedCategory, 0.52)
+            } else if (!trimmedCategory && hadPrevCat) {
+                setDiveAnchor(null)
+                setGenrePage(0)
+                animateTo(genres[0]?.id ?? null, 0)
+            }
+        } else if (trimmedQuery && prevCategoryRef.current === null) {
+            prevCategoryRef.current = trimmedCategory
+        }
+    }, [trimmedQuery, trimmedCategory, searchHits.length, genres, animateTo, setDepthImmediate, setDiveAnchor])
 
     const stepGenrePage = useCallback((delta: number) => {
         setGenrePage(prev => {
@@ -432,11 +521,20 @@ export function FisheyeNewsMap({
     const handleDepthTransition = useCallback((nextDepth: number, targetGenreId: string | null, hitArticleId: string | null) => {
         const prevDepth = targetDepthRef.current
         const clamped = clampNum(nextDepth, 0, 1)
+        const activeGenreId = targetGenreId || focusIdRef.current
+        if (activeGenreId === SEARCH_GENRE_ID) {
+            if (clamped >= 0.85 && prevDepth < 0.85 && hitArticleId) {
+                setDiveAnchor(hitArticleId, false)
+            } else if (clamped < DIVE_DEPTH_THRESHOLD && diveArticleIdRef.current !== null) {
+                setDiveAnchor(null)
+            }
+            return clamped
+        }
         if (prevDepth < DIVE_DEPTH_THRESHOLD && clamped >= DIVE_DEPTH_THRESHOLD) {
             if (hitArticleId) {
                 setDiveAnchor(hitArticleId, false)
             } else if (!diveArticleIdRef.current) {
-                const g = genres.find(x => x.id === (targetGenreId || focusIdRef.current)) || genres[0]
+                const g = genres.find(x => x.id === activeGenreId) || genres[0]
                 if (g?.articles[0]) setDiveAnchor(g.articles[0].article.id, false)
             }
         } else if (clamped < DIVE_DEPTH_THRESHOLD && diveArticleIdRef.current !== null) {
@@ -658,12 +756,18 @@ export function FisheyeNewsMap({
 
     const isZoomed = depth > 0.04
     const isDive = depth >= DIVE_DEPTH_THRESHOLD
+    const isSearchFocus = isZoomed && focusId === SEARCH_GENRE_ID && diveArticleId === null
+    const isArticleDive = isDive && (focusId !== SEARCH_GENRE_ID || diveArticleId !== null)
     const focusedGenre = genres.find(g => g.id === focusId) || genres[0] || null
+    const hasFilterBar = !!(trimmedQuery || trimmedCategory || dateLabel)
+    const categoryHasNoUnread = !!(trimmedCategory && !genres.some(g => g.id === trimmedCategory))
 
     // 表示中カード ID とサムネイル表示集合を算出し、新規出現カードとハプティクス発火を検知
     const layoutInfo = useMemo(() => {
         const gap = 5
         let focusArticleCount = 1
+        let searchHitCount = 0
+        let searchRelCount = 0
         let diveCrossCount = 0
         let l2TotalPages = 1
         let l2Page = 0
@@ -696,11 +800,20 @@ export function FisheyeNewsMap({
                 const ih = Math.max(48, h - topOff - iPad)
 
                 let items: MapArticleItem[]
-                if (isDive) {
-                    const anchorArticle = (diveArticleId ? articles.find(a => a.id === diveArticleId) : null) ?? r.genre.articles[0]?.article ?? null
+                if (r.genre.id === SEARCH_GENRE_ID && !isArticleDive) {
+                    const pageSize = computeFocusCardCount(w, h, Math.max(depth, 0.52), Math.max(searchHits.length + 4, 8), fontScale)
+                    const res = buildSearchFocusItems(searchHits, searchPool, userVector, dismissedIds, pageSize, genrePage, depth)
+                    items = res.items
+                    searchHitCount = res.hitCount
+                    searchRelCount = res.items.length - res.hitCount
+                    diveCrossCount = res.crossCount
+                    l2TotalPages = res.totalPages
+                    l2Page = res.safePage
+                } else if (isArticleDive) {
+                    const anchorArticle = (diveArticleId ? searchPool.find(a => a.id === diveArticleId) : null) ?? r.genre.articles[0]?.article ?? null
                     const count = computeDiveCardCount(w, h, depth, 8, fontScale)
                     items = anchorArticle
-                        ? buildTopicDiveItems(anchorArticle, articles, userVector, seenIds, dismissedIds, count, depth)
+                        ? buildTopicDiveItems(anchorArticle, searchPool, userVector, seenIds, dismissedIds, count, depth)
                         : []
                     diveCrossCount = items.filter(it => it.isCrossGenre).length
                 } else {
@@ -729,8 +842,8 @@ export function FisheyeNewsMap({
                 }
             }
         }
-        return { focusArticleCount, diveCrossCount, l2TotalPages, l2Page, nextIds, nextThumbIds, thumbByArticle, innerByGenre }
-    }, [rects, isZoomed, isDive, focusId, depth, mapThumbs, failedImgIds, fontScale, minFontSize, diveArticleId, articles, userVector, seenIds, dismissedIds, genrePage])
+        return { focusArticleCount, searchHitCount, searchRelCount, diveCrossCount, l2TotalPages, l2Page, nextIds, nextThumbIds, thumbByArticle, innerByGenre }
+    }, [rects, isZoomed, isArticleDive, focusId, depth, mapThumbs, failedImgIds, fontScale, minFontSize, diveArticleId, searchHits, searchPool, userVector, seenIds, dismissedIds, genrePage])
 
     useEffect(() => {
         l2TotalPagesRef.current = layoutInfo.l2TotalPages
@@ -767,6 +880,81 @@ export function FisheyeNewsMap({
 
     const sliderLen = Math.max(100, Math.min(260, (vpSize.h || 420) - 140))
 
+    const renderFilterBar = () => {
+        if (!hasFilterBar) return null
+        return (
+            <div className="shrink-0 bg-card/95 border-b border-border px-2.5 py-1.5 flex items-center gap-2 flex-wrap z-15">
+                {trimmedQuery && (
+                    <>
+                        <span className="text-[10.5px] text-muted-foreground shrink-0">検索:</span>
+                        <span className="inline-flex items-center gap-1 text-[11px] font-bold text-accent-foreground bg-accent border border-primary/25 rounded-full pl-2.5 pr-1 py-0.5 whitespace-nowrap">
+                            {trimmedQuery}
+                            {onClearSearch && (
+                                <button
+                                    type="button"
+                                    onClick={onClearSearch}
+                                    aria-label="検索を解除"
+                                    className="h-4 w-4 rounded-full inline-flex items-center justify-center hover:bg-black/10 cursor-pointer"
+                                >
+                                    <X className="h-3 w-3" />
+                                </button>
+                            )}
+                        </span>
+                        <span className="text-[11px] text-muted-foreground tnum shrink-0">{searchHits.length}件</span>
+                        <WatchTagChip tag={trimmedQuery} action />
+                        {searchHits.length > 0 && (focusId !== SEARCH_GENRE_ID || !isZoomed) && (
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setDiveAnchor(null)
+                                    setGenrePage(0)
+                                    triggerHaptic('selection')
+                                    animateTo(SEARCH_GENRE_ID, 0.68)
+                                }}
+                                className="h-6 px-2 rounded-full border border-primary/35 bg-primary/10 text-primary text-[10.5px] font-bold hover:bg-primary/15 cursor-pointer whitespace-nowrap"
+                            >
+                                🔎 「{trimmedQuery}」へ戻る
+                            </button>
+                        )}
+                    </>
+                )}
+                {trimmedCategory && (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-bold text-foreground bg-secondary border border-border rounded-full pl-2.5 pr-1 py-0.5 whitespace-nowrap">
+                        ジャンル: {trimmedCategory}
+                        {categoryHasNoUnread && (
+                            <span className="text-[10px] font-normal text-muted-foreground">（未読0件）</span>
+                        )}
+                        {onClearCategory && (
+                            <button
+                                type="button"
+                                onClick={onClearCategory}
+                                aria-label="ジャンル絞り込みを解除"
+                                className="h-4 w-4 rounded-full inline-flex items-center justify-center hover:bg-black/10 cursor-pointer"
+                            >
+                                <X className="h-3 w-3" />
+                            </button>
+                        )}
+                    </span>
+                )}
+                {dateLabel && (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-bold text-foreground bg-secondary border border-border rounded-full pl-2.5 pr-1 py-0.5 whitespace-nowrap">
+                        期間: {dateLabel}
+                        {onClearDate && (
+                            <button
+                                type="button"
+                                onClick={onClearDate}
+                                aria-label="期間絞り込みを解除"
+                                className="h-4 w-4 rounded-full inline-flex items-center justify-center hover:bg-black/10 cursor-pointer"
+                            >
+                                <X className="h-3 w-3" />
+                            </button>
+                        )}
+                    </span>
+                )}
+            </div>
+        )
+    }
+
     if (genres.length === 0) {
         return (
             <div className="h-full w-full flex flex-col bg-background">
@@ -774,8 +962,16 @@ export function FisheyeNewsMap({
                     {headerLeft}
                     <span className="text-[12px] text-muted-foreground">表示できる未読記事がありません</span>
                 </div>
-                <div className="flex-1 flex items-center justify-center p-6 text-sm text-muted-foreground">
-                    すべて既読か、ジャンルが非表示になっています。
+                {renderFilterBar()}
+                <div className="flex-1 flex flex-col items-center justify-center gap-2 p-6 text-sm text-muted-foreground text-center">
+                    {trimmedQuery && searchHits.length === 0 ? (
+                        <>
+                            <p>「{trimmedQuery}」に一致する記事は見つかりませんでした。</p>
+                            <p className="text-[11px]">ウォッチタグに追加すると新着時に表示されます。</p>
+                        </>
+                    ) : (
+                        <p>すべて既読か、絞り込み条件に一致する記事がありません。</p>
+                    )}
                 </div>
             </div>
         )
@@ -798,9 +994,11 @@ export function FisheyeNewsMap({
                         >
                             {!isZoomed || !focusedGenre
                                 ? '全体俯瞰 · ジャンルを選んでズーム'
-                                : isDive
-                                    ? `${focusedGenre.name} バブル深掘り（核1＋関連${Math.max(0, layoutInfo.focusArticleCount - 1)}件）`
-                                    : `${focusedGenre.name} ジャンル展開（${layoutInfo.focusArticleCount}/${focusedGenre.articles.length}件）`}
+                                : isSearchFocus
+                                    ? `「${trimmedQuery}」検索地図（ヒット${layoutInfo.searchHitCount}件${layoutInfo.searchRelCount > 0 ? ` + 関連${layoutInfo.searchRelCount}件` : ''}）`
+                                    : isArticleDive
+                                        ? `${focusedGenre.name} バブル深掘り（核1＋関連${Math.max(0, layoutInfo.focusArticleCount - 1)}件）`
+                                        : `${focusedGenre.name} ジャンル展開（${layoutInfo.focusArticleCount}/${focusedGenre.articles.length}件）`}
                         </span>
                     </div>
 
@@ -825,12 +1023,26 @@ export function FisheyeNewsMap({
                                     key={p.label}
                                     type="button"
                                     onClick={() => {
-                                        if (p.depth < DIVE_DEPTH_THRESHOLD) {
+                                        if (p.depth === 0) {
                                             setDiveAnchor(null)
-                                        } else if (!diveArticleIdRef.current && focusedGenre?.articles[0]) {
-                                            setDiveAnchor(focusedGenre.articles[0].article.id, false)
+                                            animateTo(focusIdRef.current, 0)
+                                        } else if (focusIdRef.current === SEARCH_GENRE_ID) {
+                                            if (p.depth >= 0.9) {
+                                                if (!diveArticleIdRef.current && searchHits[0]) {
+                                                    setDiveAnchor(searchHits[0].id, false)
+                                                }
+                                            } else {
+                                                setDiveAnchor(null)
+                                            }
+                                            animateTo(SEARCH_GENRE_ID, p.depth)
+                                        } else {
+                                            if (p.depth < DIVE_DEPTH_THRESHOLD) {
+                                                setDiveAnchor(null)
+                                            } else if (!diveArticleIdRef.current && focusedGenre?.articles[0]) {
+                                                setDiveAnchor(focusedGenre.articles[0].article.id, false)
+                                            }
+                                            animateTo(focusIdRef.current, p.depth)
                                         }
-                                        animateTo(focusIdRef.current, p.depth)
                                     }}
                                     className={`px-2 py-1 text-[10px] font-bold rounded transition-colors cursor-pointer whitespace-nowrap ${
                                         idx === bestPreset
@@ -857,6 +1069,25 @@ export function FisheyeNewsMap({
                     </div>
                 </header>
 
+                {renderFilterBar()}
+
+                {trimmedQuery && searchHits.length === 0 && (
+                    <div className="shrink-0 bg-amber-50 border-b border-amber-200 px-3 py-1.5 flex items-center justify-between gap-2 text-[11px] text-amber-900 z-15">
+                        <span className="min-w-0 truncate">
+                            「{trimmedQuery}」に一致する記事は見つかりませんでした。ウォッチタグに追加すると新着時に表示されます
+                        </span>
+                        {onClearSearch && (
+                            <button
+                                type="button"
+                                onClick={onClearSearch}
+                                className="shrink-0 px-2 py-0.5 rounded bg-white border border-amber-300 text-[10.5px] font-bold text-amber-900 hover:bg-amber-100 cursor-pointer"
+                            >
+                                検索を解除
+                            </button>
+                        )}
+                    </div>
+                )}
+
                 {/* メイン領域: 全面フィッシュアイキャンバス + 右端 Z軸スライダー */}
                 <div className="flex-1 min-h-0 flex flex-row relative overflow-hidden">
                     <div
@@ -880,6 +1111,8 @@ export function FisheyeNewsMap({
                             if (isFocused) {
                                 const cardRects = layoutInfo.innerByGenre.get(g.id) ?? []
                                 const count = cardRects.length
+                                const isSearchNode = g.id === SEARCH_GENRE_ID
+                                const isSearchListMode = isSearchNode && !isArticleDive
                                 const { titleFs: focusTitleFs, badgeFs: focusBadgeFs, barH: focusBarH } = computeFocusHeaderMetrics(w, h, fontScale, minFontSize)
                                 const diveRelCount = Math.max(0, count - 1)
                                 return (
@@ -894,17 +1127,17 @@ export function FisheyeNewsMap({
                                                 className="px-2.5 sm:px-3.5 flex items-center justify-between gap-2 pointer-events-auto text-white"
                                             >
                                                 <div className="flex items-center gap-1.5 min-w-0">
-                                                    {isDive && (
+                                                    {isArticleDive && (
                                                         <button
                                                             type="button"
                                                             onClick={exitDiveToGenre}
                                                             style={{ fontSize: Math.max(10, focusBadgeFs) }}
                                                             className="font-extrabold text-white bg-white/20 hover:bg-white/30 px-2 py-0.5 rounded-md border border-white/25 cursor-pointer shrink-0 whitespace-nowrap transition-colors"
                                                         >
-                                                            ← ジャンル
+                                                            {isSearchNode ? '← 検索結果' : '← ジャンル'}
                                                         </button>
                                                     )}
-                                                    {isDive && diveHistory.length > 0 && (
+                                                    {isArticleDive && diveHistory.length > 0 && (
                                                         <button
                                                             type="button"
                                                             onClick={() => {
@@ -921,13 +1154,15 @@ export function FisheyeNewsMap({
                                                         </button>
                                                     )}
                                                     <span style={{ fontSize: focusTitleFs }} className="font-black truncate tracking-[0.01em]">
-                                                        {isDive
-                                                            ? `${g.name} · ${depth >= 0.88 ? 'バブル核' : 'バブル深掘り'}`
-                                                            : `${g.name}（ジャンル展開）`}
+                                                        {isSearchListMode
+                                                            ? `「${trimmedQuery}」の検索地図`
+                                                            : isArticleDive
+                                                                ? `${g.name} · ${depth >= 0.88 ? 'バブル核' : 'バブル深掘り'}`
+                                                                : `${g.name}（ジャンル展開）`}
                                                     </span>
                                                 </div>
                                                 <div className="flex items-center gap-1.5 shrink-0">
-                                                    {!isDive && layoutInfo.l2TotalPages > 1 && (
+                                                    {!isArticleDive && layoutInfo.l2TotalPages > 1 && (
                                                         <div className="inline-flex items-center bg-white/15 rounded-full border border-white/25 overflow-hidden">
                                                             <button
                                                                 type="button"
@@ -958,9 +1193,13 @@ export function FisheyeNewsMap({
                                                         style={{ fontSize: focusBadgeFs }}
                                                         className="font-extrabold text-white bg-white/20 px-2.5 py-0.5 rounded-full border border-white/25 tnum shrink-0 whitespace-nowrap"
                                                     >
-                                                        {isDive
-                                                            ? `核1 + 関連${diveRelCount}件${layoutInfo.diveCrossCount > 0 ? ` · 他ジャンル${layoutInfo.diveCrossCount}` : ''}`
-                                                            : `${count}/${g.articles.length}件`}
+                                                        {isSearchListMode
+                                                            ? (layoutInfo.l2TotalPages > 1
+                                                                ? `${layoutInfo.searchHitCount}/${searchHits.length}件`
+                                                                : `ヒット${layoutInfo.searchHitCount}件${layoutInfo.searchRelCount > 0 ? ` + 関連${layoutInfo.searchRelCount}件` : ''}`)
+                                                            : isArticleDive
+                                                                ? `核1 + 関連${diveRelCount}件${layoutInfo.diveCrossCount > 0 ? ` · 他ジャンル${layoutInfo.diveCrossCount}` : ''}`
+                                                                : `${count}/${g.articles.length}件`}
                                                     </span>
                                                 </div>
                                             </div>
@@ -975,6 +1214,7 @@ export function FisheyeNewsMap({
                                             const cArea = cw * ch
                                             const isLead = c.tier === 'lead'
                                             const isRel = c.tier === 'rel'
+                                            const isSearchRel = isSearchListMode && !c.isSearchHit
                                             const isNew = newIds.has(c.article.id)
                                             const thumb = layoutInfo.thumbByArticle.get(c.article.id) ?? null
 
@@ -998,27 +1238,33 @@ export function FisheyeNewsMap({
                                                 ? g.kind === 'seren'
                                                     ? 'border border-[#DADCD5] bg-[#FCFAFF]'
                                                     : 'border border-[#DADCD5] bg-white'
-                                                : isRel
+                                                : (isRel || isSearchRel)
                                                     ? 'border border-[#C8DDFC] bg-[#F8FBFF]'
                                                     : 'border border-[#DADCD5] bg-white'
                                             const fadeFromCls = isLead && g.kind === 'seren'
                                                 ? 'from-[#FCFAFF]'
-                                                : isRel
+                                                : (isRel || isSearchRel)
                                                     ? 'from-[#F8FBFF]'
                                                     : 'from-white'
-                                            const isCross = isDive && !!c.isCrossGenre && !!c.sourceColor
+                                            const isCross = (isArticleDive || isSearchListMode) && !!c.isCrossGenre && !!c.sourceColor
                                             const cardAccentStyle: React.CSSProperties = isLead
                                                 ? { borderTopColor: g.color, borderTopWidth: 3 }
-                                                : isCross
+                                                : isSearchRel && c.sourceColor
                                                     ? { borderLeftColor: c.sourceColor, borderLeftWidth: 3.5 }
-                                                    : !isRel
-                                                        ? { borderLeftColor: g.color, borderLeftWidth: 3 }
-                                                        : {}
-                                            const diveKeywords = isDive && isLead ? (c.article.category_minor || []).slice(0, cw >= 290 ? 3 : 2) : []
-                                            const canHopDive = isDive
+                                                    : isSearchListMode && c.sourceColor
+                                                        ? { borderLeftColor: c.sourceColor, borderLeftWidth: 3 }
+                                                        : isCross
+                                                            ? { borderLeftColor: c.sourceColor, borderLeftWidth: 3.5 }
+                                                            : !isRel
+                                                                ? { borderLeftColor: g.color, borderLeftWidth: 3 }
+                                                                : {}
+                                            const diveKeywords = isArticleDive && isLead ? (c.article.category_minor || []).slice(0, cw >= 290 ? 3 : 2) : []
+                                            const canHopDive = isArticleDive
                                                 ? (!isLead && cw >= 155)
                                                 : cw >= 145
-                                            const nextDiveGenre = c.sourceGenre && genres.some(x => x.id === c.sourceGenre) ? c.sourceGenre : g.id
+                                            const nextDiveGenre = isSearchListMode
+                                                ? SEARCH_GENRE_ID
+                                                : (c.sourceGenre && genres.some(x => x.id === c.sourceGenre) ? c.sourceGenre : g.id)
 
                                             return (
                                                 <article
@@ -1030,7 +1276,67 @@ export function FisheyeNewsMap({
                                                     className={`absolute rounded-[9px] ${cBig ? 'px-3 py-2.5' : 'px-2 py-1.5'} flex flex-col overflow-hidden cursor-pointer shadow-[0_1.5px_5px_rgba(0,0,0,0.045)] hover:border-[#0E9F6E] hover:shadow-[0_6px_16px_rgba(14,159,110,0.2)] hover:!z-20 transition-[border-color,box-shadow] ${cardBorder} ${isNew ? 'animate-in fade-in zoom-in-95 duration-200' : ''}`}
                                                 >
                                                     <div className="flex items-center gap-1 mb-1 flex-wrap shrink-0">
-                                                        {isDive && isLead ? (
+                                                        {isSearchListMode && c.isSearchHit && isLead ? (
+                                                            <>
+                                                                <span
+                                                                    style={{ fontSize: metaFs, backgroundColor: g.color, color: '#ffffff' }}
+                                                                    className="font-extrabold px-1.5 py-0.5 leading-tight rounded-[3.5px]"
+                                                                >
+                                                                    検索トップ
+                                                                </span>
+                                                                {c.sourceGenre && c.sourceColor && (
+                                                                    <span
+                                                                        style={{ fontSize: metaFs, backgroundColor: c.sourceColor, color: '#ffffff' }}
+                                                                        className="font-bold px-1.5 py-0.5 leading-tight rounded-[3px]"
+                                                                    >
+                                                                        {displayGenreName(c.sourceGenre, true)}
+                                                                    </span>
+                                                                )}
+                                                                {cw > 135 && c.papers > 1 && (
+                                                                    <span style={{ fontSize: metaFs }} className="font-bold px-1.5 py-0.5 leading-tight rounded-[3px] bg-[#EDF3F0] text-[#365044] tnum">
+                                                                        {c.papers}紙
+                                                                    </span>
+                                                                )}
+                                                            </>
+                                                        ) : isSearchListMode && c.isSearchHit && !isLead ? (
+                                                            <>
+                                                                <span
+                                                                    style={{ fontSize: metaFs }}
+                                                                    className="font-extrabold px-1.5 py-0.5 leading-tight rounded-[3px] bg-emerald-50 text-emerald-800 border border-emerald-200"
+                                                                >
+                                                                    ヒット
+                                                                </span>
+                                                                {c.sourceGenre && c.sourceColor && (
+                                                                    <span
+                                                                        style={{ fontSize: metaFs, backgroundColor: c.sourceColor, color: '#ffffff' }}
+                                                                        className="font-bold px-1.5 py-0.5 leading-tight rounded-[3px]"
+                                                                    >
+                                                                        {displayGenreName(c.sourceGenre, true)}
+                                                                    </span>
+                                                                )}
+                                                            </>
+                                                        ) : isSearchListMode && !c.isSearchHit ? (
+                                                            <>
+                                                                {c.tag && (
+                                                                    <span style={{ fontSize: metaFs }} className={`font-extrabold px-1.5 py-0.5 leading-tight rounded-[3px] ${REL_TAG_STYLE[c.tag]}`}>
+                                                                        {c.tag}
+                                                                    </span>
+                                                                )}
+                                                                {c.sourceGenre && c.sourceColor && (
+                                                                    <span
+                                                                        style={{ fontSize: metaFs, backgroundColor: c.sourceColor, color: '#ffffff' }}
+                                                                        className="font-bold px-1.5 py-0.5 leading-tight rounded-[3px]"
+                                                                    >
+                                                                        {displayGenreName(c.sourceGenre, true)}
+                                                                    </span>
+                                                                )}
+                                                                {(c.affinityPct ?? 0) >= 20 && cw >= 165 && (
+                                                                    <span style={{ fontSize: metaFs }} className="font-bold px-1.5 py-0.5 leading-tight rounded-[3px] bg-[#EDF3F0] text-[#365044] tnum">
+                                                                        関連{c.affinityPct}%
+                                                                    </span>
+                                                                )}
+                                                            </>
+                                                        ) : isArticleDive && isLead ? (
                                                             <>
                                                                 <span
                                                                     style={{ fontSize: metaFs, backgroundColor: g.color, color: '#ffffff' }}
@@ -1053,7 +1359,7 @@ export function FisheyeNewsMap({
                                                                     </span>
                                                                 ))}
                                                             </>
-                                                        ) : isDive && isCross ? (
+                                                        ) : isArticleDive && isCross ? (
                                                             <>
                                                                 <span style={{ fontSize: metaFs }} className={`font-extrabold px-1.5 py-0.5 leading-tight rounded-[3px] ${REL_TAG_STYLE['波及']}`}>
                                                                     波及
@@ -1070,7 +1376,7 @@ export function FisheyeNewsMap({
                                                                     </span>
                                                                 )}
                                                             </>
-                                                        ) : isDive && !isLead ? (
+                                                        ) : isArticleDive && !isLead ? (
                                                             <>
                                                                 {c.tag && (
                                                                     <span style={{ fontSize: metaFs }} className={`font-extrabold px-1.5 py-0.5 leading-tight rounded-[3px] ${REL_TAG_STYLE[c.tag]}`}>
@@ -1177,7 +1483,7 @@ export function FisheyeNewsMap({
                                                                     type="button"
                                                                     onClick={(e) => {
                                                                         e.stopPropagation()
-                                                                        enterDive(c.article.id, isDive ? nextDiveGenre : g.id, isDive)
+                                                                        enterDive(c.article.id, nextDiveGenre, isArticleDive)
                                                                     }}
                                                                     style={{ fontSize: metaFs }}
                                                                     className="font-extrabold text-[#1D4ED8] bg-[#EFF6FF] border border-[#DBEAFE] px-1.5 py-0.5 rounded hover:bg-[#DBEAFE] cursor-pointer whitespace-nowrap"
