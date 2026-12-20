@@ -6,7 +6,9 @@
 // 周辺ジャンルは最小枠を保証した1枚タイル/リボンとして周囲に残り続ける。
 
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react'
+import { Image as ImageIcon, ImageOff } from 'lucide-react'
 import { PackArticle } from '@/lib/client/types'
+import { useLayoutPrefs } from '@/lib/client/layout-prefs'
 import {
     MapGenreNode,
     MapArticleItem,
@@ -15,6 +17,7 @@ import {
     buildNewsMapGenres,
     buildSquarifyTree,
     calcTargetWeights,
+    computeAdaptiveMaxShare,
     evalTreeRects,
     computeInnerTreemap,
     computeFocusCardCount,
@@ -65,6 +68,11 @@ function sourceNameOf(a: PackArticle): string {
     return a.source || extractSourceName(a.link)
 }
 
+function cleanSourceName(a: PackArticle): string {
+    const raw = sourceNameOf(a).trim()
+    return /^ceek(\.jp)?$/i.test(raw) ? '' : raw
+}
+
 function displayGenreName(name: string, narrow: boolean): string {
     return narrow ? name.replace('🎲 ', '') : name
 }
@@ -77,6 +85,60 @@ function sumNutrients(a: PackArticle) {
     }
 }
 
+function clampNum(v: number, lo: number, hi: number): number {
+    return Math.max(lo, Math.min(hi, v))
+}
+
+function visualTextLen(text: string): number {
+    let n = 0
+    for (let i = 0; i < text.length; i++) {
+        n += text.charCodeAt(i) <= 0x7f ? 0.56 : 1
+    }
+    return n
+}
+
+interface ThumbBox {
+    tw: number
+    th: number
+}
+
+function computeThumbBox(w: number, h: number, isHeroOrLead: boolean, wasShown: boolean): ThumbBox | null {
+    const ok = wasShown ? (w >= 162 && h >= 94) : (w >= 178 && h >= 106)
+    if (!ok) return null
+    if (isHeroOrLead && w >= 420 && h >= 320) {
+        const tw = Math.min(168, Math.round(w * 0.31))
+        const th = Math.min(112, Math.round(tw * 0.67))
+        return { tw, th }
+    }
+    if (isHeroOrLead && w >= 360 && h >= 230) {
+        const tw = Math.min(152, Math.round(w * 0.31))
+        const th = Math.min(102, Math.round(tw * 0.67))
+        return { tw, th }
+    }
+    if (isHeroOrLead && w >= 250 && h >= 170) {
+        const tw = Math.min(122, Math.max(86, Math.round(w * 0.30)))
+        const th = Math.min(82, Math.max(58, Math.round(tw * 0.67)))
+        return { tw, th }
+    }
+    if (!isHeroOrLead && w >= 250 && h >= 170) {
+        const tw = Math.min(116, Math.max(82, Math.round(w * 0.34)))
+        const th = Math.min(80, Math.max(56, Math.round(tw * 0.69)))
+        return { tw, th }
+    }
+    const tw = Math.min(86, Math.max(58, Math.round(w * 0.27)))
+    const th = Math.min(60, Math.max(44, Math.round(tw * 0.70)))
+    return { tw, th }
+}
+
+function computeFocusHeaderMetrics(zoneW: number, zoneH: number) {
+    const s = Math.sqrt(Math.max(1, zoneW * zoneH))
+    const titleFs = clampNum(Math.round(s * 0.020 * 2) / 2, 13.5, 16.5)
+    const badgeFs = clampNum(Math.round((titleFs - 3.5) * 2) / 2, 10.5, 12.5)
+    const barH = Math.round(titleFs * 1.45 + 14) // 34..38px
+    const topOff = barH + 5 // 39..43px
+    return { titleFs, badgeFs, barH, topOff }
+}
+
 export function FisheyeNewsMap({
     articles,
     userVector,
@@ -85,6 +147,7 @@ export function FisheyeNewsMap({
     dismissedIds,
     headerLeft,
 }: FisheyeNewsMapProps) {
+    const { mapThumbs, setMapThumbs } = useLayoutPrefs()
     const vpRef = useRef<HTMLDivElement>(null)
     const [vpSize, setVpSize] = useState({ w: 0, h: 0 })
     const [focusId, setFocusId] = useState<string | null>(null)
@@ -92,6 +155,7 @@ export function FisheyeNewsMap({
     const [curWeights, setCurWeights] = useState<Record<string, number>>({})
     const [modalArticleId, setModalArticleId] = useState<string | null>(null)
     const [newIds, setNewIds] = useState<Set<string>>(() => new Set())
+    const [failedImgIds, setFailedImgIds] = useState<Set<string>>(() => new Set())
 
     const animRef = useRef<number | null>(null)
     const targetDepthRef = useRef(0)
@@ -99,7 +163,39 @@ export function FisheyeNewsMap({
     const focusIdRef = useRef<string | null>(null)
     const weightsRef = useRef<Record<string, number>>({})
     const prevVisibleIdsRef = useRef<Set<string>>(new Set())
+    const thumbShownRef = useRef<Set<string>>(new Set())
     const lastFocusCountRef = useRef(1)
+    const vpSizeRef = useRef(vpSize)
+    useEffect(() => { vpSizeRef.current = vpSize }, [vpSize])
+    const prevGenreKeyRef = useRef<string | null>(null)
+    const prevGenresRef = useRef<MapGenreNode[] | null>(null)
+
+    const markImgFailed = useCallback((id: string) => {
+        setFailedImgIds(prev => {
+            if (prev.has(id)) return prev
+            const next = new Set(prev)
+            next.add(id)
+            return next
+        })
+    }, [])
+
+    const renderThumb = (articleId: string, imageUrl: string, tw: number, th: number, extraClass = '') => (
+        <div
+            className={`shrink-0 rounded-[6px] overflow-hidden bg-[#F4F6F2] border border-black/[0.06] flex items-center justify-center ${extraClass}`}
+            style={{ width: tw, height: th }}
+        >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+                src={imageUrl}
+                alt=""
+                loading="lazy"
+                decoding="async"
+                referrerPolicy="no-referrer"
+                onError={() => markImgFailed(articleId)}
+                className="w-full h-full object-contain"
+            />
+        </div>
+    )
     const dragStartRef = useRef<{ x: number; y: number } | null>(null)
     const dragMovedRef = useRef(0)
     const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map())
@@ -112,21 +208,35 @@ export function FisheyeNewsMap({
 
     const genreKey = useMemo(() => genres.map(g => g.id).join('|'), [genres])
 
-    // ジャンル集合が変化したとき、フォーカスと重みを安全に初期化
+    const targetMaxShareFor = useCallback((focusGenreId: string | null) => {
+        const fg = genres.find(g => g.id === focusGenreId) || genres[0]
+        return computeAdaptiveMaxShare(fg?.articles.length ?? 20, vpSizeRef.current.w, vpSizeRef.current.h)
+    }, [genres])
+
+    // ジャンル集合またはビューポートサイズが変化したとき、フォーカスと重みを安全に初期化・更新
     useEffect(() => {
         if (genres.length === 0) {
+            prevGenreKeyRef.current = genreKey
+            prevGenresRef.current = genres
             focusIdRef.current = null
             setFocusId(null)
             return
         }
+        const isResizeOnly = prevGenreKeyRef.current === genreKey && prevGenresRef.current === genres
+        prevGenreKeyRef.current = genreKey
+        prevGenresRef.current = genres
+        if (isResizeOnly && animRef.current !== null) return
+
         const exists = focusIdRef.current && genres.some(g => g.id === focusIdRef.current)
         const nextFocus = exists ? focusIdRef.current! : genres[0].id
         focusIdRef.current = nextFocus
         setFocusId(nextFocus)
-        const nextW = calcTargetWeights(genres, nextFocus, depthRef.current)
+        const fg = genres.find(g => g.id === nextFocus) || genres[0]
+        const maxShare = computeAdaptiveMaxShare(fg.articles.length, vpSize.w, vpSize.h)
+        const nextW = calcTargetWeights(genres, nextFocus, depthRef.current, maxShare)
         weightsRef.current = nextW
         setCurWeights(nextW)
-    }, [genreKey, genres])
+    }, [genreKey, genres, vpSize.w, vpSize.h])
 
     // ResizeObserver でビューポート実測サイズを追従（上下左右余白ゼロ）
     useEffect(() => {
@@ -181,7 +291,12 @@ export function FisheyeNewsMap({
         stopAnim()
 
         const step = () => {
-            const targetW = calcTargetWeights(genres, focusIdRef.current, targetDepthRef.current)
+            const targetW = calcTargetWeights(
+                genres,
+                focusIdRef.current,
+                targetDepthRef.current,
+                targetMaxShareFor(focusIdRef.current)
+            )
             const curD = depthRef.current
             const nextD = curD + (targetDepthRef.current - curD) * 0.24
             const curW = weightsRef.current
@@ -212,7 +327,7 @@ export function FisheyeNewsMap({
             animRef.current = requestAnimationFrame(step)
         }
         animRef.current = requestAnimationFrame(step)
-    }, [genres, stopAnim])
+    }, [genres, stopAnim, targetMaxShareFor])
 
     const setDepthImmediate = useCallback((nextFocusId: string | null, nextDepth: number) => {
         stopAnim()
@@ -223,11 +338,16 @@ export function FisheyeNewsMap({
         }
         depthRef.current = clamped
         targetDepthRef.current = clamped
-        const nextW = calcTargetWeights(genres, focusIdRef.current, clamped)
+        const nextW = calcTargetWeights(
+            genres,
+            focusIdRef.current,
+            clamped,
+            targetMaxShareFor(focusIdRef.current)
+        )
         weightsRef.current = nextW
         setDepth(clamped)
         setCurWeights(nextW)
-    }, [genres, stopAnim])
+    }, [genres, stopAnim, targetMaxShareFor])
 
     // Escape キーで中央モーダルを閉じる
     useEffect(() => {
@@ -368,12 +488,23 @@ export function FisheyeNewsMap({
     const isZoomed = depth > 0.04
     const focusedGenre = genres.find(g => g.id === focusId) || genres[0] || null
 
-    // 表示中カード ID を算出し、新規出現カードとハプティクス発火を検知
+    // 表示中カード ID とサムネイル表示集合を算出し、新規出現カードとハプティクス発火を検知
     const layoutInfo = useMemo(() => {
         const gap = 5
         let focusArticleCount = 1
         const nextIds = new Set<string>()
+        const nextThumbIds = new Set<string>()
+        const thumbByArticle = new Map<string, ThumbBox>()
         const innerByGenre = new Map<string, ReturnType<typeof computeInnerTreemap<MapArticleItem>>>()
+
+        const checkThumb = (id: string, imageUrl: string | undefined, w: number, h: number, isHeroOrLead: boolean) => {
+            if (!mapThumbs || !imageUrl || failedImgIds.has(id)) return
+            const box = computeThumbBox(w, h, isHeroOrLead, thumbShownRef.current.has(id))
+            if (box) {
+                nextThumbIds.add(id)
+                thumbByArticle.set(id, box)
+            }
+        }
 
         for (const r of rects) {
             const x = r.rx + gap / 2
@@ -385,7 +516,7 @@ export function FisheyeNewsMap({
                 const count = computeFocusCardCount(w, h, depth, r.genre.articles.length)
                 focusArticleCount = count
                 const iPad = 6
-                const topOff = 27
+                const { topOff } = computeFocusHeaderMetrics(w, h)
                 const ix = x + iPad
                 const iy = y + topOff
                 const iw = Math.max(48, w - iPad * 2)
@@ -393,13 +524,22 @@ export function FisheyeNewsMap({
                 const items = r.genre.articles.slice(0, count)
                 const cardRects = computeInnerTreemap(items, ix, iy, iw, ih)
                 innerByGenre.set(r.genre.id, cardRects)
-                for (const c of cardRects) nextIds.add(c.article.id)
+                for (const c of cardRects) {
+                    nextIds.add(c.article.id)
+                    const cw = Math.max(44, c.rw - 5)
+                    const ch = Math.max(44, c.rh - 5)
+                    checkThumb(c.article.id, c.article.image_url, cw, ch, c.tier === 'lead')
+                }
             } else if (r.genre.articles[0]) {
-                nextIds.add(r.genre.articles[0].article.id)
+                const hero = r.genre.articles[0].article
+                nextIds.add(hero.id)
+                if (h >= 74 && !(w < 104 && (isZoomed || w < 80))) {
+                    checkThumb(hero.id, hero.image_url, w, h, !isZoomed)
+                }
             }
         }
-        return { focusArticleCount, nextIds, innerByGenre }
-    }, [rects, isZoomed, focusId, depth])
+        return { focusArticleCount, nextIds, nextThumbIds, thumbByArticle, innerByGenre }
+    }, [rects, isZoomed, focusId, depth, mapThumbs, failedImgIds])
 
     useEffect(() => {
         const prev = prevVisibleIdsRef.current
@@ -411,12 +551,13 @@ export function FisheyeNewsMap({
             if (added.size > 0) setNewIds(added)
         }
         prevVisibleIdsRef.current = layoutInfo.nextIds
+        thumbShownRef.current = layoutInfo.nextThumbIds
 
         if (isZoomed && layoutInfo.focusArticleCount !== lastFocusCountRef.current) {
             triggerHaptic('selection')
         }
         lastFocusCountRef.current = layoutInfo.focusArticleCount
-    }, [layoutInfo.nextIds, layoutInfo.focusArticleCount, isZoomed])
+    }, [layoutInfo.nextIds, layoutInfo.nextThumbIds, layoutInfo.focusArticleCount, isZoomed])
 
     const zDisplay = `${(1 + depth * 2.0).toFixed(1)}x`
     let bestPreset = 0
@@ -453,19 +594,13 @@ export function FisheyeNewsMap({
                     <div className="flex items-center gap-2 min-w-0">
                         {headerLeft}
                         <span
+                            style={isZoomed && focusedGenre ? { backgroundColor: focusedGenre.color } : undefined}
                             className={`hidden sm:inline-flex items-center gap-1.5 text-[10px] font-bold px-2.5 py-0.5 rounded-full whitespace-nowrap truncate ${
-                                !isZoomed
+                                !isZoomed || !focusedGenre
                                     ? 'bg-secondary text-secondary-foreground'
-                                    : focusedGenre?.kind === 'in'
-                                        ? 'bg-[#E6F5EE] text-[#0B7A55]'
-                                        : focusedGenre?.kind === 'seren'
-                                            ? 'bg-[#EDE9FE] text-[#6D28D9]'
-                                            : 'bg-[#FEF3C7] text-[#B45309]'
+                                    : 'text-white'
                             }`}
                         >
-                            {isZoomed && focusedGenre && (
-                                <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: focusedGenre.color }} />
-                            )}
                             {!isZoomed || !focusedGenre
                                 ? '全体俯瞰 · ジャンルを選んでズーム'
                                 : `${focusedGenre.name} 拡大中（${layoutInfo.focusArticleCount}/${focusedGenre.articles.length}件）`}
@@ -473,6 +608,20 @@ export function FisheyeNewsMap({
                     </div>
 
                     <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                            type="button"
+                            onClick={() => setMapThumbs(!mapThumbs)}
+                            aria-pressed={mapThumbs}
+                            title={mapThumbs ? 'サムネイル表示をオフにする' : 'サムネイル表示をオンにする'}
+                            className={`inline-flex items-center gap-1 h-7 px-2 rounded-md border text-[10px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                                mapThumbs
+                                    ? 'bg-accent text-accent-foreground border-primary/35'
+                                    : 'bg-background text-muted-foreground border-border hover:text-foreground'
+                            }`}
+                        >
+                            {mapThumbs ? <ImageIcon className="w-3.5 h-3.5" /> : <ImageOff className="w-3.5 h-3.5" />}
+                            <span className="hidden sm:inline">写真</span>
+                        </button>
                         <div className="hidden md:inline-flex p-0.5 rounded-md bg-secondary border border-border gap-0.5" role="group" aria-label="ズーム深度">
                             {PRESETS.map((p, idx) => (
                                 <button
@@ -524,26 +673,25 @@ export function FisheyeNewsMap({
                                 const cardRects = layoutInfo.innerByGenre.get(g.id) ?? []
                                 const count = cardRects.length
                                 const remaining = Math.max(0, g.articles.length - count)
-                                const zoneBorder =
-                                    g.kind === 'in'
-                                        ? 'border-2 border-[#0E9F6E] bg-[#0E9F6E]/[0.07]'
-                                        : g.kind === 'seren'
-                                            ? 'border-2 border-[#7C3AED] bg-[#7C3AED]/[0.07]'
-                                            : 'border-2 border-[#D97706] bg-[#D97706]/[0.07]'
-
+                                const { titleFs: focusTitleFs, badgeFs: focusBadgeFs, barH: focusBarH } = computeFocusHeaderMetrics(w, h)
                                 return (
                                     <div key={`focus-group-${g.id}`}>
                                         <div
                                             data-genre={g.id}
-                                            style={{ left: x, top: y, width: w, height: h }}
-                                            className={`absolute rounded-[13px] shadow-[0_8px_26px_rgba(14,24,20,0.14)] z-[6] pointer-events-none ${zoneBorder}`}
+                                            style={{ left: x, top: y, width: w, height: h, borderColor: g.color, backgroundColor: `${g.color}12` }}
+                                            className="absolute rounded-[13px] border-2 overflow-hidden shadow-[0_8px_26px_rgba(14,24,20,0.14)] z-[6] pointer-events-none"
                                         >
-                                            <div className="absolute top-1 left-2.5 right-2.5 h-5 flex items-center justify-between gap-2 pointer-events-auto">
-                                                <span className="text-[10.5px] font-black text-[#141715] inline-flex items-center gap-1.5 truncate">
-                                                    <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: g.color }} />
+                                            <div
+                                                style={{ backgroundColor: g.color, height: focusBarH }}
+                                                className="px-3.5 flex items-center justify-between gap-2 pointer-events-auto text-white"
+                                            >
+                                                <span style={{ fontSize: focusTitleFs }} className="font-black truncate tracking-[0.01em]">
                                                     {g.name}（フォーカス拡大中）
                                                 </span>
-                                                <span className="text-[8.5px] font-extrabold text-[#36413C] bg-white/90 px-1.5 py-0.5 rounded-full border border-black/5 tnum shrink-0">
+                                                <span
+                                                    style={{ fontSize: focusBadgeFs }}
+                                                    className="font-extrabold text-white bg-white/20 px-2.5 py-0.5 rounded-full border border-white/25 tnum shrink-0"
+                                                >
                                                     {count}/{g.articles.length}件{remaining > 0 ? ` · ズームで+${remaining}` : ' · 全展開'}
                                                 </span>
                                             </div>
@@ -559,82 +707,91 @@ export function FisheyeNewsMap({
                                             const isLead = c.tier === 'lead'
                                             const isRel = c.tier === 'rel'
                                             const isNew = newIds.has(c.article.id)
+                                            const thumb = layoutInfo.thumbByArticle.get(c.article.id) ?? null
 
-                                            const titleFs = isLead ? (cArea > 26000 ? 12 : 10.6) : (cw < 92 ? 9 : cArea > 22000 ? 10.4 : 9.6)
-                                            const maxTitleLines = ch < 86 ? 2 : (cw < 105 && ch >= 135 ? 4 : 3)
-                                            const charsPerLine = Math.max(5, Math.floor((cw - 16) / (titleFs * 1.02)))
-                                            const estTitleLines = Math.min(maxTitleLines, Math.max(1, Math.ceil(c.article.title.length / charsPerLine)))
-                                            const usedH = 12 + 18 + 16 + estTitleLines * (titleFs * 1.34) + 5
-                                            const remH = ch - usedH
-                                            const sumFs = cw < 105 ? 8.2 : 8.7
-                                            const sumLineH = sumFs * 1.44
+                                            const cs = Math.sqrt(cArea)
+                                            const cBig = cArea > 50000
+                                            const titleFs = isLead
+                                                ? clampNum(Math.round(cs * 0.062 * 2) / 2, 12, 22)
+                                                : (cw < 94 ? 9.5 : clampNum(Math.round(cs * 0.054 * 2) / 2, 10.5, 18.5))
+                                            const sumFs = cw < 105 ? 8.5 : clampNum(Math.round(cs * 0.042 * 2) / 2, 9.5, 13.5)
+                                            const metaFs = clampNum(Math.round(cs * 0.036 * 2) / 2, 8.5, 11.5)
                                             const summary = stripHtml(c.article.summary).slice(0, 120)
-                                            const fitSumLines = cw >= 58 && summary ? Math.min(4, Math.floor((remH - 4) / sumLineH)) : 0
-                                            const showSum = fitSumLines >= 1
-                                            const afterSumH = remH - (showSum ? fitSumLines * sumLineH + 4 : 0)
+                                            const showSum = ch >= 110 && cw >= 95 && !!summary
                                             const nut = sumNutrients(c.article)
-                                            const showNutri = afterSumH >= 18 && cw >= 148 && (nut.fact > 0 || nut.context > 0 || nut.perspective > 0)
+                                            const hasNutri = nut.fact > 0 || nut.context > 0 || nut.perspective > 0
+                                            const showNutriFooter = hasNutri && cw >= 130
+                                            const srcLabel = cleanSourceName(c.article)
+                                            const timeLabel = cw > 110 ? formatTimeShort(c.article.published || c.article.collected_at) : ''
+                                            const clampSmallTitle = ch < 105 && !thumb
 
                                             const cardBorder = isLead
-                                                ? g.kind === 'in'
-                                                    ? 'border border-[#DADCD5] border-t-[3px] border-t-[#0E9F6E] bg-white'
-                                                    : g.kind === 'seren'
-                                                        ? 'border border-[#DADCD5] border-t-[3px] border-t-[#7C3AED] bg-[#FCFAFF]'
-                                                        : 'border border-[#DADCD5] border-t-[3px] border-t-[#D97706] bg-white'
+                                                ? g.kind === 'seren'
+                                                    ? 'border border-[#DADCD5] bg-[#FCFAFF]'
+                                                    : 'border border-[#DADCD5] bg-white'
                                                 : isRel
                                                     ? 'border border-[#C8DDFC] bg-[#F8FBFF]'
-                                                    : g.kind === 'in'
-                                                        ? 'border border-[#DADCD5] border-l-[2.5px] border-l-[#0E9F6E] bg-white'
-                                                        : g.kind === 'seren'
-                                                            ? 'border border-[#DADCD5] border-l-[2.5px] border-l-[#7C3AED] bg-white'
-                                                            : 'border border-[#DADCD5] border-l-[2.5px] border-l-[#D97706] bg-white'
+                                                    : 'border border-[#DADCD5] bg-white'
+                                            const fadeFromCls = isLead && g.kind === 'seren'
+                                                ? 'from-[#FCFAFF]'
+                                                : isRel
+                                                    ? 'from-[#F8FBFF]'
+                                                    : 'from-white'
+                                            const cardAccentStyle: React.CSSProperties = isLead
+                                                ? { borderTopColor: g.color, borderTopWidth: 3 }
+                                                : !isRel
+                                                    ? { borderLeftColor: g.color, borderLeftWidth: 3 }
+                                                    : {}
 
                                             return (
                                                 <article
                                                     key={c.article.id}
                                                     data-genre={g.id}
                                                     onClick={() => handleArticleTap(c.article.id)}
-                                                    style={{ left: cx, top: cy, width: cw, height: ch, zIndex: isLead ? 9 : 8 }}
-                                                    className={`absolute rounded-[9px] px-2 py-1.5 flex flex-col overflow-hidden cursor-pointer shadow-[0_1.5px_5px_rgba(0,0,0,0.045)] hover:border-[#0E9F6E] hover:shadow-[0_6px_16px_rgba(14,159,110,0.2)] hover:!z-20 transition-[border-color,box-shadow] ${cardBorder} ${isNew ? 'animate-in fade-in zoom-in-95 duration-200' : ''}`}
+                                                    style={{ left: cx, top: cy, width: cw, height: ch, zIndex: isLead ? 9 : 8, ...cardAccentStyle }}
+                                                    className={`absolute rounded-[9px] ${cBig ? 'px-3 py-2.5' : 'px-2 py-1.5'} flex flex-col overflow-hidden cursor-pointer shadow-[0_1.5px_5px_rgba(0,0,0,0.045)] hover:border-[#0E9F6E] hover:shadow-[0_6px_16px_rgba(14,159,110,0.2)] hover:!z-20 transition-[border-color,box-shadow] ${cardBorder} ${isNew ? 'animate-in fade-in zoom-in-95 duration-200' : ''}`}
                                                 >
-                                                    <div className="flex items-center gap-1 mb-0.5 flex-wrap shrink-0">
+                                                    <div className="flex items-center gap-1 mb-1 flex-wrap shrink-0">
                                                         {isLead ? (
                                                             <>
-                                                                <span className={`text-[7.6px] font-extrabold px-1.5 leading-[13.5px] rounded-[3.5px] ${
-                                                                    g.kind === 'in'
-                                                                        ? 'bg-[#0E9F6E] text-white'
-                                                                        : g.kind === 'seren'
-                                                                            ? 'bg-[#EDE9FE] text-[#6D28D9]'
-                                                                            : 'bg-[#FFFBEB] border border-[#FDE68A] text-[#B45309]'
-                                                                }`}>
+                                                                <span
+                                                                    style={{ fontSize: metaFs, backgroundColor: g.color, color: '#ffffff' }}
+                                                                    className="font-extrabold px-1.5 py-0.5 leading-tight rounded-[3.5px]"
+                                                                >
                                                                     {g.kind === 'in'
                                                                         ? (userVector ? `★ ${c.matchPct}%` : '注目')
                                                                         : g.kind === 'seren' ? '偏食予防' : 'バブル外'}
                                                                 </span>
                                                                 {cw > 135 && c.papers > 1 && (
-                                                                    <span className="text-[7.4px] font-bold px-1 leading-[13px] rounded-[3px] bg-[#EDF3F0] text-[#365044] tnum">
+                                                                    <span style={{ fontSize: metaFs }} className="font-bold px-1.5 py-0.5 leading-tight rounded-[3px] bg-[#EDF3F0] text-[#365044] tnum">
                                                                         {c.papers}紙
                                                                     </span>
                                                                 )}
                                                             </>
                                                         ) : isRel && c.tag ? (
                                                             <>
-                                                                <span className={`text-[7.4px] font-extrabold px-1 leading-[13px] rounded-[3px] ${REL_TAG_STYLE[c.tag]}`}>
+                                                                <span style={{ fontSize: metaFs }} className={`font-extrabold px-1.5 py-0.5 leading-tight rounded-[3px] ${REL_TAG_STYLE[c.tag]}`}>
                                                                     {c.tag}
                                                                 </span>
                                                                 {cw > 140 && (
-                                                                    <span className="text-[7.4px] font-bold px-1 leading-[13px] rounded-[3px] bg-[#EDF3F0] text-[#365044]">
+                                                                    <span
+                                                                        style={{ fontSize: metaFs, backgroundColor: `${g.color}18`, color: g.color }}
+                                                                        className="font-bold px-1.5 py-0.5 leading-tight rounded-[3px]"
+                                                                    >
                                                                         {displayGenreName(g.name, true)}
                                                                     </span>
                                                                 )}
                                                             </>
                                                         ) : (
                                                             <>
-                                                                <span className="text-[7.4px] font-bold px-1 leading-[13px] rounded-[3px] bg-[#EDF3F0] text-[#365044]">
+                                                                <span
+                                                                    style={{ fontSize: metaFs, backgroundColor: g.color, color: '#ffffff' }}
+                                                                    className="font-bold px-1.5 py-0.5 leading-tight rounded-[3px]"
+                                                                >
                                                                     {displayGenreName(g.name, true)}
                                                                 </span>
                                                                 {c.papers > 1 && cw > 135 && (
-                                                                    <span className="text-[7.4px] font-bold px-1 leading-[13px] rounded-[3px] bg-[#EDF3F0] text-[#365044] tnum">
+                                                                    <span style={{ fontSize: metaFs }} className="font-bold px-1.5 py-0.5 leading-tight rounded-[3px] bg-[#EDF3F0] text-[#365044] tnum">
                                                                         {c.papers}紙
                                                                     </span>
                                                                 )}
@@ -642,57 +799,62 @@ export function FisheyeNewsMap({
                                                         )}
                                                     </div>
 
-                                                    <h4
-                                                        className={`m-0 text-[#141715] leading-[1.33] shrink-0 overflow-hidden ${isLead ? 'font-extrabold' : 'font-bold'}`}
-                                                        style={{
-                                                            fontSize: titleFs,
-                                                            marginBottom: showSum ? 3 : 1,
-                                                            display: '-webkit-box',
-                                                            WebkitLineClamp: maxTitleLines,
-                                                            WebkitBoxOrient: 'vertical',
-                                                        }}
-                                                    >
-                                                        {c.article.title}
-                                                    </h4>
-
-                                                    {showSum && (
-                                                        <p
-                                                            className="m-0 text-[#525A55] leading-[1.43] min-h-0 overflow-hidden"
-                                                            style={{
-                                                                fontSize: sumFs,
+                                                    <div className="flex-1 min-h-0 overflow-hidden relative">
+                                                        {thumb && c.article.image_url && renderThumb(c.article.id, c.article.image_url, thumb.tw, thumb.th, 'float-right ml-2.5 mb-1')}
+                                                        <h4
+                                                            className={`m-0 text-[#141715] leading-[1.33] ${isLead ? 'font-extrabold' : 'font-bold'}`}
+                                                            style={clampSmallTitle ? {
+                                                                fontSize: titleFs,
                                                                 display: '-webkit-box',
-                                                                WebkitLineClamp: fitSumLines,
+                                                                WebkitLineClamp: 2,
                                                                 WebkitBoxOrient: 'vertical',
-                                                            }}
+                                                                overflow: 'hidden',
+                                                            } : { fontSize: titleFs }}
                                                         >
-                                                            {summary}
-                                                        </p>
-                                                    )}
-
-                                                    {showNutri && (
-                                                        <div className="flex gap-1.5 mt-1 text-[7.8px] text-[#66706B] tnum shrink-0 flex-wrap">
-                                                            <span className="inline-flex items-center gap-0.5"><i className="w-1.5 h-1.5 rounded-full bg-blue-500 inline-block" />事実 {nut.fact}</span>
-                                                            <span className="inline-flex items-center gap-0.5"><i className="w-1.5 h-1.5 rounded-full bg-amber-500 inline-block" />背景 {nut.context}</span>
-                                                            <span className="inline-flex items-center gap-0.5"><i className="w-1.5 h-1.5 rounded-full bg-violet-500 inline-block" />視点 {nut.perspective}</span>
-                                                        </div>
-                                                    )}
-
-                                                    <div className="mt-auto pt-0.5 text-[7.8px] text-[#6E7672] flex items-center justify-between gap-1 tnum shrink-0">
-                                                        <span className="truncate">
-                                                            {sourceNameOf(c.article)}{cw > 125 ? ` ${formatTimeShort(c.article.published || c.article.collected_at)}` : ''}
-                                                        </span>
-                                                        {isLead && remaining > 0 && cw > 155 && (
-                                                            <button
-                                                                type="button"
-                                                                onClick={(e) => {
-                                                                    e.stopPropagation()
-                                                                    animateTo(g.id, Math.min(1, targetDepthRef.current + 0.24))
-                                                                }}
-                                                                className="text-[7.8px] font-extrabold text-[#1D4ED8] bg-[#EFF6FF] border border-[#DBEAFE] px-1 py-px rounded hover:bg-[#DBEAFE] cursor-pointer whitespace-nowrap"
+                                                            {c.article.title}
+                                                        </h4>
+                                                        {showSum && (
+                                                            <p
+                                                                className="m-0 mt-1 text-[#525A55] leading-[1.48]"
+                                                                style={{ fontSize: sumFs }}
                                                             >
-                                                                +{remaining}件
-                                                            </button>
+                                                                {summary}
+                                                            </p>
                                                         )}
+                                                        <div className={`pointer-events-none absolute inset-x-0 bottom-0 h-3.5 bg-gradient-to-t ${fadeFromCls} to-transparent`} />
+                                                    </div>
+
+                                                    <div style={{ fontSize: metaFs }} className="mt-auto pt-1.5 border-t border-black/[0.06] text-[#66706B] flex items-center justify-between gap-1.5 tnum shrink-0">
+                                                        <div className="flex items-center gap-1.5 min-w-0 truncate">
+                                                            {showNutriFooter ? (
+                                                                <>
+                                                                    <span className="inline-flex items-center gap-0.5 shrink-0"><i className="w-1.5 h-1.5 rounded-full bg-blue-500 inline-block" />事実 {nut.fact}</span>
+                                                                    <span className="inline-flex items-center gap-0.5 shrink-0"><i className="w-1.5 h-1.5 rounded-full bg-amber-500 inline-block" />背景 {nut.context}</span>
+                                                                    <span className="inline-flex items-center gap-0.5 shrink-0"><i className="w-1.5 h-1.5 rounded-full bg-violet-500 inline-block" />視点 {nut.perspective}</span>
+                                                                </>
+                                                            ) : srcLabel ? (
+                                                                <span className="truncate">{srcLabel}</span>
+                                                            ) : null}
+                                                        </div>
+                                                        <div className="flex items-center gap-1.5 shrink-0 text-[#707874]">
+                                                            {showNutriFooter && srcLabel && cw > 210 && (
+                                                                <span className="truncate max-w-[96px]">{srcLabel}</span>
+                                                            )}
+                                                            {timeLabel && <span>{timeLabel}</span>}
+                                                            {isLead && remaining > 0 && cw > 155 && (
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={(e) => {
+                                                                        e.stopPropagation()
+                                                                        animateTo(g.id, Math.min(1, targetDepthRef.current + 0.24))
+                                                                    }}
+                                                                    style={{ fontSize: metaFs }}
+                                                                    className="font-extrabold text-[#1D4ED8] bg-[#EFF6FF] border border-[#DBEAFE] px-1.5 py-0.5 rounded hover:bg-[#DBEAFE] cursor-pointer whitespace-nowrap"
+                                                                >
+                                                                    +{remaining}件
+                                                                </button>
+                                                            )}
+                                                        </div>
                                                     </div>
                                                 </article>
                                             )
@@ -705,87 +867,175 @@ export function FisheyeNewsMap({
                             const hero = g.articles[0]
                             if (!hero) return null
                             const area = w * h
-                            const dimmedCls = isZoomed ? 'bg-[#F6F7F4] border-[#D2D6CE] hover:bg-white' : 'bg-white border-[#D7DBD3] hover:bg-[#FAFDFA]'
-                            const kindEdge =
-                                g.kind === 'in'
-                                    ? 'border-t-[3px] border-t-[#0E9F6E]'
-                                    : g.kind === 'seren'
-                                        ? 'border-[1.5px] border-dashed border-[#A78BFA] bg-[#FBF9FF]'
-                                        : 'border-t-[3px] border-t-[#D97706]'
+                            const dimmedCls = isZoomed ? 'bg-[#F6F7F4] hover:bg-white' : g.kind === 'seren' ? 'bg-[#FBF9FF] hover:bg-white' : 'bg-white hover:bg-[#FAFCFB]'
 
-                            // パターン1: 横長リボン
-                            if (h < 56 && w >= 125) {
-                                const ribbonEdge =
-                                    g.kind === 'in'
-                                        ? 'border-l-[3px] border-l-[#0E9F6E]'
-                                        : g.kind === 'seren'
-                                            ? 'border-l-[3px] border-l-[#7C3AED] border-dashed'
-                                            : 'border-l-[3px] border-l-[#D97706]'
-                                return (
-                                    <article
-                                        key={g.id}
-                                        data-genre={g.id}
-                                        onClick={() => handleContextTileTap(g.id)}
-                                        style={{ left: x, top: y, width: w, height: h }}
-                                        title={`${g.name}へフォーカス移動`}
-                                        className={`absolute rounded-[9px] border px-2 flex items-center gap-1.5 overflow-hidden cursor-pointer hover:border-[#0E9F6E] hover:shadow-[0_5px_15px_rgba(14,159,110,0.16)] hover:z-10 transition-[border-color,box-shadow,background-color] ${dimmedCls} ${ribbonEdge}`}
-                                    >
-                                        <span className="inline-flex items-center gap-1 text-[9.2px] font-black text-[#141715] shrink-0 whitespace-nowrap">
-                                            <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: g.color }} />
-                                            {g.name}
-                                        </span>
-                                        <span className="text-[8.8px] font-bold text-[#47524C] truncate flex-1">{hero.article.title}</span>
-                                        <span className={`text-[7.5px] font-extrabold px-1.5 py-0.5 rounded-full shrink-0 ${
-                                            g.kind === 'in' ? 'bg-[#E6F5EE] text-[#0B7A55]' : g.kind === 'seren' ? 'bg-[#EDE9FE] text-[#6D28D9]' : 'bg-[#FEF3C7] text-[#B45309]'
-                                        }`}>
-                                            切替
-                                        </span>
-                                    </article>
-                                )
-                            }
-
-                            // パターン2: 極小コンパクトチップ
+                            // パターン1: 完全に畳まれた横長・コンパクトタブ（大きく視認しやすい白抜き見出し）
                             if (h < 74) {
+                                const label = displayGenreName(g.name, w < 140)
+                                const charCount = Math.max(2, label.length)
+                                const estLabelW = charCount * 15
+                                const showCountPill = w >= Math.max(170, estLabelW + 76) && h >= 32
+                                const availW = Math.max(24, w - (showCountPill ? 76 : 16))
+                                const maxByH = h * 0.44
+                                const maxByW = availW / (charCount * 1.05)
+                                const tabFs = clampNum(Math.round(Math.min(maxByH, maxByW) * 2) / 2, 11.5, 18)
+                                const pillFs = clampNum(Math.round((tabFs - 3.5) * 2) / 2, 10, 12.5)
                                 return (
                                     <article
                                         key={g.id}
                                         data-genre={g.id}
                                         onClick={() => handleContextTileTap(g.id)}
-                                        style={{ left: x, top: y, width: w, height: h }}
+                                        style={{ left: x, top: y, width: w, height: h, backgroundColor: g.color, borderColor: g.color }}
                                         title={`${g.name}へフォーカス移動`}
-                                        className={`absolute rounded-[9px] border px-1 py-0.5 flex flex-col items-center justify-center text-center overflow-hidden cursor-pointer hover:border-[#0E9F6E] hover:z-10 transition-[border-color,box-shadow,background-color] ${dimmedCls} ${kindEdge}`}
+                                        className="absolute rounded-[9px] border px-2.5 py-1 flex items-center justify-center gap-2 text-center overflow-hidden cursor-pointer hover:brightness-110 hover:shadow-[0_5px_15px_rgba(0,0,0,0.18)] hover:z-10 transition-[filter,box-shadow]"
                                     >
-                                        <span className="inline-flex items-center gap-1 font-black text-[#141715] whitespace-nowrap truncate max-w-full" style={{ fontSize: w < 74 ? 8.2 : 9 }}>
-                                            <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: g.color }} />
-                                            {displayGenreName(g.name, true)}
+                                        <span
+                                            className="font-black text-white whitespace-nowrap truncate tracking-[0.02em]"
+                                            style={{ fontSize: tabFs }}
+                                        >
+                                            {label}
                                         </span>
+                                        {showCountPill && (
+                                            <span
+                                                style={{ fontSize: pillFs }}
+                                                className="font-extrabold text-white bg-white/20 px-2 py-0.5 rounded-full border border-white/25 tnum shrink-0 leading-tight"
+                                            >
+                                                {g.articles.length}件
+                                            </span>
+                                        )}
                                     </article>
                                 )
                             }
 
-                            // パターン3: 標準〜大サイズ / 縦長1枚タイル
+                            // パターン2: ズーム時に圧縮された細長い縦帯タブ（短語は横書き、長語は縦書きで大きく表示）
+                            if (w < 104 && (isZoomed || w < 80)) {
+                                const label = displayGenreName(g.name, true)
+                                const isShortLabel = label.length <= 2
+                                const showVertCount = h >= 150 && w >= 54
+                                const tabFs = isShortLabel
+                                    ? clampNum(Math.round(Math.min((w - 14) / (label.length * 1.05), 17.5) * 2) / 2, 13, 17.5)
+                                    : clampNum(Math.round(Math.min(w * 0.34, (h - (showVertCount ? 56 : 24)) / (label.length * 1.05)) * 2) / 2, 12.5, 17)
+                                return (
+                                    <article
+                                        key={g.id}
+                                        data-genre={g.id}
+                                        onClick={() => handleContextTileTap(g.id)}
+                                        style={{ left: x, top: y, width: w, height: h, backgroundColor: g.color, borderColor: g.color }}
+                                        title={`${g.name}へフォーカス移動`}
+                                        className="absolute rounded-[9px] border px-1.5 py-2 flex flex-col items-center justify-center gap-2 text-center overflow-hidden cursor-pointer hover:brightness-110 hover:shadow-[0_5px_15px_rgba(0,0,0,0.18)] hover:z-10 transition-[filter,box-shadow]"
+                                    >
+                                        <span
+                                            className="font-black text-white tracking-[0.04em] leading-none"
+                                            style={isShortLabel ? { fontSize: tabFs } : { fontSize: tabFs, writingMode: 'vertical-rl' }}
+                                        >
+                                            {label}
+                                        </span>
+                                        {showVertCount && (
+                                            <span
+                                                style={{ fontSize: 10 }}
+                                                className="font-extrabold text-white bg-white/20 px-1.5 py-0.5 rounded-full border border-white/25 tnum shrink-0 leading-tight whitespace-nowrap"
+                                            >
+                                                {g.articles.length}件
+                                            </span>
+                                        )}
+                                    </article>
+                                )
+                            }
+
+                            // パターン3: 標準〜大サイズ / 縦長1枚タイル（連続スケール・段差解消・最大3記事フル＋無制限サブ見出し充填）
                             const isNarrow = w < 90
-                            const isBig = area > 42000
-                            const isMed = area > 22000
-                            const titleFs = isBig ? 13.4 : isMed ? 11.4 : isNarrow ? 8.8 : area > 12000 ? 10 : 9.2
-                            const genreFs = isBig ? 11.2 : isMed ? 10.2 : isNarrow ? 8.5 : 9.1
-                            const showPill = w >= 122 && (!isZoomed || w >= 132)
+                            const s = Math.sqrt(area)
+                            const isXL = area > 115000 && w >= 340
+                            const isBig = area > 68000
+                            const titleFs = isNarrow ? clampNum(s * 0.068, 9, 11.5) : clampNum(Math.round(s * 0.044 * 2) / 2, 10, 22)
+                            const genreFs = isNarrow
+                                ? 11
+                                : clampNum(Math.round(Math.max(s * 0.036, w >= 260 ? 12.5 : 11.5) * 2) / 2, 11.5, 15.5)
+                            const sumFs = isNarrow ? 8.2 : clampNum(Math.round(s * 0.027 * 2) / 2, 9.2, 13.5)
+                            const subFs = clampNum(Math.round(s * 0.026 * 2) / 2, 9, 13)
+                            const metaFs = clampNum(Math.round(s * 0.023 * 2) / 2, 8, 11.5)
+                            const barPadCls = isXL ? 'px-3.5 py-1.5' : isBig ? 'px-3 py-1' : isNarrow ? 'px-1.5 py-1' : 'px-2.5 py-1'
+                            const bodyPadCls = isXL ? 'px-3.5 py-2.5' : isBig ? 'px-3 py-2' : isNarrow ? 'p-1.5' : 'px-2.5 py-1.5'
+                            const padX = isXL ? 28 : isBig ? 24 : isNarrow ? 12 : 20
+                            const barH = genreFs * 1.35 + (isXL ? 12 : 8)
+                            const bodyPadY = isXL ? 20 : isBig ? 16 : isNarrow ? 10 : 14
+                            const showPill = w >= 136 && (!isZoomed || w >= 150)
                             const maxTitleLines = h < 94 ? 2 : isNarrow ? (h > 140 ? 4 : 3) : 3
-                            const padX = isNarrow ? 12 : 16
-                            const charsPerLine = Math.max(4, Math.floor((w - padX) / (titleFs * 1.02)))
-                            const estLines = Math.min(maxTitleLines, Math.max(1, Math.ceil(hero.article.title.length / charsPerLine)))
-                            const showFoot = h >= 88
-                            const usedH = 14 + 17 + (showFoot ? 17 : 0) + estLines * (titleFs * 1.33) + 4
-                            const remH = h - usedH
-                            const sumFs = isNarrow ? 7.9 : w < 120 ? 8.4 : 9.1
-                            const maxSumCap = h >= 210 ? 5 : 3
+                            const thumb = layoutInfo.thumbByArticle.get(hero.article.id) ?? null
+                            const leadGap = thumb ? 12 : 0
+                            const leadTextW = w - padX - (thumb ? thumb.tw + leadGap : 0)
+                            const charsPerLine = Math.max(4, Math.floor(leadTextW / (titleFs * 1.02)))
+                            const estLines = Math.min(maxTitleLines, Math.max(1, Math.ceil(visualTextLen(hero.article.title) / charsPerLine)))
+                            const showFoot = h >= 92
+                            const footH = showFoot ? metaFs * 1.7 + 6 : 0
+                            const titleBlockH = estLines * (titleFs * 1.32)
+                            const sumLineH = sumFs * 1.46
+                            const maxSumCap = isXL ? 5 : h >= 210 ? 4 : 3
                             const summary = stripHtml(hero.article.summary).slice(0, 120)
-                            const fitSumLines = w >= 56 && summary ? Math.min(maxSumCap, Math.floor((remH - 4) / (sumFs * 1.44))) : 0
-                            const showSummary = fitSumLines >= 1
-                            const afterSum = remH - (showSummary ? fitSumLines * (sumFs * 1.44) + 4 : 0)
-                            const showSubs = afterSum >= 46 && w >= 94 && g.articles.length > 1
+                            const availForLeadSum = h - (barH + bodyPadY + footH + titleBlockH + 8)
+                            const fitSumLines = leadTextW >= 56 && summary ? Math.min(maxSumCap, Math.max(0, Math.floor(availForLeadSum / sumLineH))) : 0
+                            const sumCharsPerLine = Math.max(8, Math.floor(leadTextW / (sumFs * 1.02)))
+                            const actualSumLines = summary ? Math.max(1, Math.ceil(visualTextLen(summary) / sumCharsPerLine)) : 0
+                            const renderedSumLines = Math.min(fitSumLines, actualSumLines)
+                            const showSummary = renderedSumLines >= 1
+                            const leadTextH = titleBlockH + (showSummary ? 4 + renderedSumLines * sumLineH : 0)
+                            const leadBlockH = Math.max(leadTextH, thumb ? thumb.th : 0)
+                            const afterLead = h - (barH + bodyPadY + footH + leadBlockH + 6)
                             const nut = sumNutrients(hero.article)
-                            const showNutri = !isZoomed && afterSum >= 96 && w >= 196 && (nut.fact > 0 || nut.context > 0 || nut.perspective > 0)
+                            const hasNutri = nut.fact > 0 || nut.context > 0 || nut.perspective > 0
+                            const showNutriFooter = !isZoomed && hasNutri && w >= 196
+                            const heroSrcLabel = cleanSourceName(hero.article)
+                            let remainingH = afterLead
+
+                            // 余白に応じて 2 記事目・3 記事目もフル表示（見出し＋概要を左列にまとめ段差ゼロ）
+                            interface ExtraArticleBlock {
+                                item: MapArticleItem
+                                exThumb: ThumbBox | null
+                                exTitleFs: number
+                                exSumFs: number
+                                exSummary: string
+                                exFitSumLines: number
+                            }
+                            const extraArticles: ExtraArticleBlock[] = []
+                            if (!isZoomed && w >= 260) {
+                                const exTitleFs = clampNum(Math.round(titleFs * 0.76 * 2) / 2, 11.5, 16)
+                                const exSumFs = clampNum(Math.round(sumFs * 0.9 * 2) / 2, 9.8, 12.2)
+                                const exSumLineH = exSumFs * 1.44
+                                for (let idx = 1; idx <= 2 && idx < g.articles.length; idx++) {
+                                    const item = g.articles[idx]
+                                    const exThumb = mapThumbs && item.article.image_url && !failedImgIds.has(item.article.id) && w >= 280
+                                        ? (() => {
+                                            const tw = Math.min(96, Math.max(60, Math.round(w * 0.21)))
+                                            const th = Math.min(64, Math.max(42, Math.round(tw * 0.67)))
+                                            return { tw, th }
+                                        })()
+                                        : null
+                                    const exTextW = w - padX - (exThumb ? exThumb.tw + 10 : 0)
+                                    const exTitleLines = Math.min(2, Math.max(1, Math.ceil(visualTextLen(item.article.title) / Math.max(6, Math.floor(exTextW / (exTitleFs * 1.02))))))
+                                    const exTitleH = exTitleLines * (exTitleFs * 1.33)
+                                    const exMinH = Math.max(exTitleH, exThumb ? exThumb.th : 0)
+                                    if (remainingH < 16 + exMinH + 14) break
+
+                                    const exSummary = stripHtml(item.article.summary).slice(0, 120)
+                                    const exSumChars = Math.max(8, Math.floor(exTextW / (exSumFs * 1.02)))
+                                    const exActualSumLines = exSummary ? Math.max(1, Math.ceil(visualTextLen(exSummary) / exSumChars)) : 0
+                                    const exFitSumLines = exSummary
+                                        ? Math.min(2, exActualSumLines, Math.max(0, Math.floor((remainingH - 16 - exTitleH - 6) / exSumLineH)))
+                                        : 0
+                                    const exTextH = exTitleH + (exFitSumLines >= 1 ? 4 + exFitSumLines * exSumLineH : 0)
+                                    const exBlockH = Math.max(exTextH, exThumb ? exThumb.th : 0)
+                                    extraArticles.push({ item, exThumb, exTitleFs, exSumFs, exSummary, exFitSumLines })
+                                    remainingH -= (16 + exBlockH)
+                                }
+                            }
+
+                            // 残りの空き高さに 1 行サブ見出しを上限なしで詰める
+                            const subStartIdx = 1 + extraArticles.length
+                            const subRowH = subFs * 1.45 + 4
+                            const subDotSize = clampNum(Math.round(subFs * 0.52 * 2) / 2, 5.5, 7)
+                            const fitSubCount = w >= 80 && g.articles.length > subStartIdx
+                                ? Math.min(g.articles.length - subStartIdx, Math.max(0, Math.floor((remainingH - 12) / subRowH)))
+                                : 0
                             const showZoomChip = w >= 140 && h >= 98
 
                             return (
@@ -793,80 +1043,137 @@ export function FisheyeNewsMap({
                                     key={g.id}
                                     data-genre={g.id}
                                     onClick={() => handleContextTileTap(g.id)}
-                                    style={{ left: x, top: y, width: w, height: h }}
-                                    className={`absolute rounded-[9px] border ${isNarrow ? 'p-1.5' : 'px-2.5 py-2'} flex flex-col overflow-hidden cursor-pointer hover:border-[#0E9F6E] hover:shadow-[0_5px_15px_rgba(14,159,110,0.16)] hover:z-10 transition-[border-color,box-shadow,background-color] ${dimmedCls} ${kindEdge}`}
+                                    style={{ left: x, top: y, width: w, height: h, borderColor: g.kind === 'seren' ? g.color : `${g.color}55` }}
+                                    className={`absolute rounded-[9px] ${g.kind === 'seren' ? 'border-[1.5px] border-dashed' : 'border'} flex flex-col overflow-hidden cursor-pointer hover:shadow-[0_6px_18px_rgba(0,0,0,0.14)] hover:z-10 transition-[box-shadow,background-color] ${dimmedCls}`}
                                 >
-                                    <div className="flex items-center justify-between gap-1 mb-1 shrink-0">
-                                        <span className="inline-flex items-center gap-1 font-black text-[#141715] truncate" style={{ fontSize: genreFs }}>
-                                            <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: g.color }} />
+                                    <div style={{ backgroundColor: g.color }} className={`shrink-0 flex items-center justify-between gap-1.5 ${barPadCls}`}>
+                                        <span className="font-black text-white truncate tracking-[0.01em]" style={{ fontSize: genreFs }}>
                                             {displayGenreName(g.name, isNarrow)}
                                         </span>
                                         {showPill && (
-                                            <span className={`text-[7.5px] font-extrabold px-1.5 py-0.5 rounded-full shrink-0 whitespace-nowrap ${
-                                                g.kind === 'in' ? 'bg-[#E6F5EE] text-[#0B7A55]' : g.kind === 'seren' ? 'bg-[#EDE9FE] text-[#6D28D9]' : 'bg-[#FEF3C7] text-[#B45309]'
-                                            }`}>
+                                            <span
+                                                style={{ fontSize: Math.max(9.5, metaFs) }}
+                                                className="font-extrabold px-1.5 py-0.5 rounded-full shrink-0 whitespace-nowrap leading-tight bg-white/20 text-white border border-white/25"
+                                            >
                                                 {g.shareLabel}
                                             </span>
                                         )}
                                     </div>
 
-                                    <h3
-                                        className="m-0 font-extrabold text-[#141715] leading-[1.32] shrink-0 overflow-hidden"
-                                        style={{
-                                            fontSize: titleFs,
-                                            marginBottom: showSummary ? 3 : 1,
-                                            display: '-webkit-box',
-                                            WebkitLineClamp: maxTitleLines,
-                                            WebkitBoxOrient: 'vertical',
-                                        }}
-                                    >
-                                        {hero.article.title}
-                                    </h3>
+                                    <div className={`flex-1 min-h-0 flex flex-col overflow-hidden ${bodyPadCls}`}>
+                                        <div className={`flex items-start shrink-0 ${thumb ? 'gap-3' : ''}`}>
+                                            <div className="flex-1 min-w-0">
+                                                <h3
+                                                    className="m-0 font-extrabold text-[#141715] leading-[1.32] overflow-hidden"
+                                                    style={{
+                                                        fontSize: titleFs,
+                                                        display: '-webkit-box',
+                                                        WebkitLineClamp: maxTitleLines,
+                                                        WebkitBoxOrient: 'vertical',
+                                                    }}
+                                                >
+                                                    {hero.article.title}
+                                                </h3>
+                                                {showSummary && (
+                                                    <p
+                                                        className="m-0 mt-1 text-[#555D58] leading-[1.46] overflow-hidden"
+                                                        style={{
+                                                            fontSize: sumFs,
+                                                            display: '-webkit-box',
+                                                            WebkitLineClamp: renderedSumLines,
+                                                            WebkitBoxOrient: 'vertical',
+                                                        }}
+                                                    >
+                                                        {summary}
+                                                    </p>
+                                                )}
+                                            </div>
+                                            {thumb && hero.article.image_url && renderThumb(hero.article.id, hero.article.image_url, thumb.tw, thumb.th)}
+                                        </div>
 
-                                    {showSummary && (
-                                        <p
-                                            className="m-0 text-[#555D58] leading-[1.43] min-h-0 overflow-hidden"
-                                            style={{
-                                                fontSize: sumFs,
-                                                display: '-webkit-box',
-                                                WebkitLineClamp: fitSumLines,
-                                                WebkitBoxOrient: 'vertical',
-                                            }}
-                                        >
-                                            {summary}
-                                        </p>
-                                    )}
-
-                                    {showSubs && (
-                                        <div className="mt-1.5 pt-1.5 border-t border-[#E9ECE7] flex flex-col gap-1 overflow-hidden">
-                                            {g.articles.slice(1, afterSum > 78 ? 4 : 3).map(s => (
-                                                <div key={s.article.id} className="text-[8.8px] font-bold text-[#4A544F] truncate">
-                                                    · {s.article.title}
+                                        {extraArticles.map(ex => (
+                                            <div key={ex.item.article.id} className="mt-2 pt-2 border-t border-[#E6EAE4] shrink-0">
+                                                <div className={`flex items-start ${ex.exThumb ? 'gap-2.5' : ''}`}>
+                                                    <div className="flex-1 min-w-0">
+                                                        <h4
+                                                            className="m-0 font-bold text-[#1B201D] leading-[1.33] overflow-hidden"
+                                                            style={{
+                                                                fontSize: ex.exTitleFs,
+                                                                display: '-webkit-box',
+                                                                WebkitLineClamp: 2,
+                                                                WebkitBoxOrient: 'vertical',
+                                                            }}
+                                                        >
+                                                            {ex.item.article.title}
+                                                        </h4>
+                                                        {ex.exFitSumLines >= 1 && (
+                                                            <p
+                                                                className="m-0 mt-1 text-[#5C6560] leading-[1.44] overflow-hidden"
+                                                                style={{
+                                                                    fontSize: ex.exSumFs,
+                                                                    display: '-webkit-box',
+                                                                    WebkitLineClamp: ex.exFitSumLines,
+                                                                    WebkitBoxOrient: 'vertical',
+                                                                }}
+                                                            >
+                                                                {ex.exSummary}
+                                                            </p>
+                                                        )}
+                                                    </div>
+                                                    {ex.exThumb && ex.item.article.image_url && renderThumb(ex.item.article.id, ex.item.article.image_url, ex.exThumb.tw, ex.exThumb.th)}
                                                 </div>
-                                            ))}
-                                        </div>
-                                    )}
+                                            </div>
+                                        ))}
 
-                                    {showNutri && (
-                                        <div className="flex gap-1.5 mt-1.5 text-[7.8px] text-[#66706B] tnum shrink-0 flex-wrap">
-                                            <span className="inline-flex items-center gap-0.5"><i className="w-1.5 h-1.5 rounded-full bg-blue-500 inline-block" />事実 {nut.fact}</span>
-                                            <span className="inline-flex items-center gap-0.5"><i className="w-1.5 h-1.5 rounded-full bg-amber-500 inline-block" />背景 {nut.context}</span>
-                                            <span className="inline-flex items-center gap-0.5"><i className="w-1.5 h-1.5 rounded-full bg-violet-500 inline-block" />視点 {nut.perspective}</span>
-                                        </div>
-                                    )}
+                                        {fitSubCount >= 1 && (
+                                            <div className="mt-2 pt-2 border-t border-[#E9ECE7] flex flex-col gap-1 overflow-hidden">
+                                                {g.articles.slice(subStartIdx, subStartIdx + fitSubCount).map(s => (
+                                                    <div
+                                                        key={s.article.id}
+                                                        style={{ fontSize: subFs }}
+                                                        className="flex items-center gap-1.5 min-w-0 font-bold text-[#333D38] leading-[1.45]"
+                                                    >
+                                                        <span
+                                                            aria-hidden="true"
+                                                            style={{ width: subDotSize, height: subDotSize }}
+                                                            className="rounded-full bg-[#262E2A] shrink-0"
+                                                        />
+                                                        <span className="truncate">{s.article.title}</span>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        )}
 
-                                    {showFoot && (
-                                        <div className="mt-auto pt-1 flex items-center justify-between gap-1 text-[7.8px] text-[#707874] tnum shrink-0">
-                                            <span className="truncate">
-                                                {sourceNameOf(hero.article)}{w > 175 && hero.papers > 1 ? ` · ${hero.papers}紙` : ''}
-                                            </span>
-                                            {showZoomChip && (
-                                                <span className="text-[7.8px] font-extrabold text-[#1D4ED8] bg-[#EFF6FF] border border-[#DBEAFE] px-1.5 py-px rounded shrink-0 whitespace-nowrap">
-                                                    {isZoomed ? 'ここへ切替' : `🔎 +${Math.max(0, g.articles.length - 1)}件`}
-                                                </span>
-                                            )}
-                                        </div>
-                                    )}
+                                        {showFoot && (
+                                            <div style={{ fontSize: metaFs }} className="mt-auto pt-1.5 border-t border-black/[0.06] flex items-center justify-between gap-1.5 text-[#66706B] tnum shrink-0">
+                                                <div className="flex items-center gap-1.5 min-w-0 truncate">
+                                                    {showNutriFooter ? (
+                                                        <>
+                                                            <span className="inline-flex items-center gap-1 shrink-0"><i className="w-1.5 h-1.5 rounded-full bg-blue-500 inline-block" />事実 {nut.fact}</span>
+                                                            <span className="inline-flex items-center gap-1 shrink-0"><i className="w-1.5 h-1.5 rounded-full bg-amber-500 inline-block" />背景 {nut.context}</span>
+                                                            <span className="inline-flex items-center gap-1 shrink-0"><i className="w-1.5 h-1.5 rounded-full bg-violet-500 inline-block" />視点 {nut.perspective}</span>
+                                                        </>
+                                                    ) : heroSrcLabel ? (
+                                                        <span className="truncate">{heroSrcLabel}</span>
+                                                    ) : null}
+                                                </div>
+                                                <div className="flex items-center gap-1.5 shrink-0 text-[#707874]">
+                                                    {showNutriFooter && heroSrcLabel && w > 280 && (
+                                                        <span className="truncate max-w-[110px]">{heroSrcLabel}</span>
+                                                    )}
+                                                    {w > 175 && hero.papers > 1 && <span>{hero.papers}紙</span>}
+                                                    {showZoomChip && (
+                                                        <span
+                                                            style={{ fontSize: metaFs }}
+                                                            className="font-extrabold text-[#1D4ED8] bg-[#EFF6FF] border border-[#DBEAFE] px-2 py-0.5 rounded shrink-0 whitespace-nowrap leading-tight"
+                                                        >
+                                                            {isZoomed ? 'ここへ切替' : `🔎 +${Math.max(0, g.articles.length - 1)}件`}
+                                                        </span>
+                                                    )}
+                                                </div>
+                                            </div>
+                                        )}
+                                    </div>
                                 </article>
                             )
                         })}

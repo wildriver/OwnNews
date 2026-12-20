@@ -51,12 +51,12 @@ export type InnerCardRect<T> = T & {
     rh: number
 }
 
-const MAX_ARTICLES_PER_GENRE = 20
+const MAX_ARTICLES_PER_GENRE = 48
 const MAX_SUB_TOPICS = 3
 const MIN_GENRE_WEIGHT = 5.5
 const MAX_GENRE_WEIGHT = 26
 const SERENDIPITY_ID = '__serendipity__'
-const TARGET_CARD_AREA = 17500
+const COMFORT_MAX_CARD_AREA = 48000
 
 function primaryCat(a: PackArticle): string {
     const cats = (a.category || '').split(',').map(c => c.trim()).filter(Boolean)
@@ -87,10 +87,33 @@ function clamp(v: number, lo: number, hi: number): number {
     return Math.max(lo, Math.min(hi, v))
 }
 
-function genreColor(kind: MapGenreKind): string {
-    if (kind === 'in') return '#0E9F6E'
-    if (kind === 'seren') return '#7C3AED'
-    return '#D97706'
+export const GENRE_COLOR_MAP: Record<string, string> = {
+    'IT': '#0E9F6E',
+    '政治': '#DC2626',
+    '経済': '#D97706',
+    '国際': '#2563EB',
+    '社会': '#EA580C',
+    'スポーツ': '#0D9488',
+    'エンターテイメント': '#9333EA',
+    'サイエンス': '#0891B2',
+    '地方・地域': '#558B2F',
+    '中国・韓国': '#DB2777',
+    '訃報・人事': '#475569',
+    'その他': '#64748B',
+}
+
+const SERENDIPITY_COLOR = '#4F46E5'
+const FALLBACK_PALETTE = ['#0E9F6E', '#2563EB', '#D97706', '#9333EA', '#0891B2', '#DC2626', '#558B2F', '#DB2777']
+
+function genreColorForCategory(category: string, kind: MapGenreKind): string {
+    if (kind === 'seren') return SERENDIPITY_COLOR
+    const mapped = GENRE_COLOR_MAP[category]
+    if (mapped) return mapped
+    let hash = 0
+    for (let i = 0; i < category.length; i++) {
+        hash = (hash * 31 + category.charCodeAt(i)) >>> 0
+    }
+    return FALLBACK_PALETTE[hash % FALLBACK_PALETTE.length]
 }
 
 /**
@@ -188,8 +211,10 @@ export function buildNewsMapGenres(
         const meanSim = simCount > 0 ? simSum / simCount : 0
         const interestRaw = simCount > 0 ? topSim * 0.6 + meanSim * 0.4 : 0
         totalInterestSum += interestRaw
-        if (socialTotal + items.length > maxSocialTotal) maxSocialTotal = socialTotal + items.length
-        if (items.length > maxVolume) maxVolume = items.length
+        if (cat !== 'その他') {
+            if (socialTotal + items.length > maxSocialTotal) maxSocialTotal = socialTotal + items.length
+            if (items.length > maxVolume) maxVolume = items.length
+        }
 
         drafts.push({
             id: cat,
@@ -204,24 +229,38 @@ export function buildNewsMapGenres(
         })
     }
 
+    const nonOtherDrafts = drafts.filter(d => d.name !== 'その他')
+    if (nonOtherDrafts.length === 0) {
+        for (const d of drafts) {
+            if (d.socialRaw > maxSocialTotal) maxSocialTotal = d.socialRaw
+            if (d.items.length > maxVolume) maxVolume = d.items.length
+        }
+    }
+
     const s = clamp(filterStrength, 0, 1)
     const interestFactor = userVector && totalInterestSum > 0 ? 1 - s * 0.65 : 0
     const socialFactor = 1 - interestFactor * 0.72
 
     const scoredGenres = drafts.map(d => {
+        const isOther = d.name === 'その他'
         const interestNorm = totalInterestSum > 0 ? d.interestRaw / (totalInterestSum / drafts.length) : 1
-        const socialNorm = (d.socialRaw / maxSocialTotal) * 0.65 + (d.items.length / maxVolume) * 0.35
-        const rawWeight =
+        const socialNorm = clamp((d.socialRaw / maxSocialTotal) * 0.65 + (d.items.length / maxVolume) * 0.35, 0, 1)
+        const baseWeight =
             MIN_GENRE_WEIGHT +
             (MAX_GENRE_WEIGHT - MIN_GENRE_WEIGHT) *
             clamp((interestFactor * clamp(interestNorm * 0.52, 0, 1.15) + socialFactor * socialNorm) / (interestFactor + socialFactor || 1), 0, 1)
+        const rawWeight = isOther
+            ? Math.min(MIN_GENRE_WEIGHT + 3.5, Math.max(MIN_GENRE_WEIGHT, baseWeight * 0.42))
+            : baseWeight
 
         const isIn = !!userVector && (d.topSim >= BUBBLE_THRESHOLD || d.meanSim >= BUBBLE_THRESHOLD - 0.08)
         const kind: MapGenreKind = isIn ? 'in' : 'out'
         const interestSharePct = totalInterestSum > 0 ? Math.round((d.interestRaw / totalInterestSum) * 100) : 0
 
         let shareLabel = '新着'
-        if (kind === 'in') {
+        if (isOther && kind !== 'in') {
+            shareLabel = `${d.items.length}件`
+        } else if (kind === 'in') {
             shareLabel = interestSharePct >= 18 ? `関心核 ${interestSharePct}%` : `関心高 ${Math.max(interestSharePct, 1)}%`
         } else if (userVector) {
             shareLabel = d.socialRaw >= maxSocialTotal * 0.65 ? '世間トップ' : interestSharePct > 0 ? `見落とし ${interestSharePct}%` : '未踏'
@@ -305,7 +344,7 @@ export function buildNewsMapGenres(
             id: d.id,
             name: d.name,
             kind,
-            color: genreColor(kind),
+            color: genreColorForCategory(d.name, kind),
             weight: rawWeight,
             shareLabel,
             totalUnread: d.items.length,
@@ -339,7 +378,7 @@ export function buildNewsMapGenres(
                 const pa = (a.perspective_score ?? 50) + (a.context_score ?? 50) * 0.6 - Math.log1p(socialScore(a)) * 8
                 const pb = (b.perspective_score ?? 50) + (b.context_score ?? 50) * 0.6 - Math.log1p(socialScore(b)) * 8
                 return pb - pa
-            }).slice(0, 12)
+            }).slice(0, 24)
 
             const serenArticles: MapArticleItem[] = serenOrdered.map((a, idx) => ({
                 article: a,
@@ -356,7 +395,7 @@ export function buildNewsMapGenres(
                 id: SERENDIPITY_ID,
                 name: '🎲 偏食予防',
                 kind: 'seren',
-                color: genreColor('seren'),
+                color: genreColorForCategory('🎲 偏食予防', 'seren'),
                 weight: MIN_GENRE_WEIGHT,
                 shareLabel: '発見',
                 totalUnread: serenPool.length,
@@ -429,6 +468,17 @@ export function buildSquarifyTree(genres: MapGenreNode[], w: number, h: number):
         a: rowNode,
         b: bNode,
     }
+}
+
+export function computeAdaptiveMaxShare(
+    articleCount: number,
+    viewportW: number,
+    viewportH: number
+): number {
+    if (viewportW <= 0 || viewportH <= 0) return 0.78
+    const vpArea = viewportW * viewportH
+    const desiredZoneArea = Math.max(1, articleCount) * COMFORT_MAX_CARD_AREA + 36 * Math.sqrt(vpArea)
+    return clamp(desiredZoneArea / vpArea, 0.36, 0.80)
 }
 
 export function calcTargetWeights(
@@ -623,9 +673,11 @@ export function computeFocusCardCount(
 ): number {
     if (maxCount <= 1 || depth <= 0.04) return Math.min(1, maxCount)
     const iw = Math.max(48, zoneW - 12)
-    const ih = Math.max(48, zoneH - 28)
+    const ih = Math.max(48, zoneH - 42)
     const innerArea = iw * ih
-    const areaFit = Math.max(1, Math.floor((innerArea + 5200) / TARGET_CARD_AREA))
-    const ramp = Math.min(1, (depth - 0.04) / 0.25)
-    return Math.max(1, Math.min(maxCount, Math.round(1 + (areaFit - 1) * ramp)))
+    const d = clamp((depth - 0.04) / 0.96, 0, 1)
+    const sizeTarget = clamp(24000 + (innerArea / 1200000) * 14000, 24000, 38000)
+    const targetArea = sizeTarget + (1 - d) * 8000
+    const areaFit = Math.max(1, Math.round(innerArea / targetArea))
+    return Math.max(1, Math.min(maxCount, areaFit))
 }
