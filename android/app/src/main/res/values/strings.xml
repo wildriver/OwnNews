@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">OwnNews</string>
+    <string name="notification_channel_name">定時ニュース</string>
+    <string name="notification_channel_desc">毎日 8・12・15・18・22 時のニュースチェック通知</string>
+</resources>
