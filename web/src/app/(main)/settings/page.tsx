@@ -220,7 +220,7 @@ export default function SettingsPage() {
     }
 
     return (
-        <div className="min-h-screen bg-background text-foreground p-4 md:p-8">
+        <div className="min-h-full bg-background text-foreground p-4 md:p-8 pb-12">
             <div className="max-w-3xl mx-auto space-y-5">
                 <header>
                     <h1 className="text-xl font-bold tracking-tight">設定</h1>
@@ -484,7 +484,7 @@ export default function SettingsPage() {
                                         step={1}
                                         value={baseSize}
                                         onChange={e => setBaseSize(Number(e.target.value))}
-                                        className="filter-slider flex-1 h-1.5 rounded-full bg-secondary appearance-none cursor-pointer"
+                                        className="filter-slider flex-1 min-w-0 h-1.5 rounded-full bg-secondary appearance-none cursor-pointer"
                                     />
                                     <Button
                                         type="button"
@@ -530,7 +530,7 @@ export default function SettingsPage() {
                                         step={1}
                                         value={minSize}
                                         onChange={e => setMinSize(Number(e.target.value))}
-                                        className="filter-slider flex-1 h-1.5 rounded-full bg-secondary appearance-none cursor-pointer"
+                                        className="filter-slider flex-1 min-w-0 h-1.5 rounded-full bg-secondary appearance-none cursor-pointer"
                                     />
                                     <Button
                                         type="button"

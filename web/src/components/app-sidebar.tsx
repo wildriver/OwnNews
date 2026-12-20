@@ -3,7 +3,6 @@
 import { useState, useEffect, Suspense } from 'react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { ScrollArea } from '@/components/ui/scroll-area'
 import { Separator } from '@/components/ui/separator'
 import { LayoutDashboard, Newspaper, Settings, Activity, History, LogOut, ShieldCheck, PanelLeftOpen, PanelLeftClose } from 'lucide-react'
 import { HealthStats } from '@/lib/types'
@@ -74,7 +73,7 @@ export function AppSidebar({ userEmail }: { userEmail: string }) {
 
     if (isRail) {
         return (
-            <aside className="w-[60px] border-r border-border bg-sidebar hidden md:flex flex-col items-center py-3 h-full shrink-0 gap-2">
+            <aside className="w-[60px] border-r border-border bg-sidebar hidden md:flex flex-col items-center py-3 h-full min-h-0 overflow-y-auto overscroll-y-contain shrink-0 gap-2">
                 <Link
                     href="/"
                     title="OwnNews"
@@ -132,8 +131,8 @@ export function AppSidebar({ userEmail }: { userEmail: string }) {
     }
 
     return (
-        <aside className="w-60 border-r border-border bg-sidebar hidden md:flex flex-col h-full shrink-0">
-            <div className="px-5 pt-5 pb-3 flex items-start justify-between gap-2">
+        <aside className="w-60 border-r border-border bg-sidebar hidden md:flex flex-col h-full min-h-0 overflow-hidden shrink-0">
+            <div className="px-5 pt-5 pb-3 flex items-start justify-between gap-2 shrink-0">
                 <div className="flex items-center gap-2.5 min-w-0">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
@@ -159,7 +158,7 @@ export function AppSidebar({ userEmail }: { userEmail: string }) {
                 )}
             </div>
 
-            <ScrollArea className="flex-1 px-3 py-1">
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain px-3 py-1">
                 <div className="space-y-4">
                     <nav className="space-y-0.5">
                         {navItems.map(({ href, label, icon: Icon }) => {
@@ -239,9 +238,9 @@ export function AppSidebar({ userEmail }: { userEmail: string }) {
                         </div>
                     )}
                 </div>
-            </ScrollArea>
+            </div>
 
-            <div className="p-3 border-t border-border mt-auto">
+            <div className="p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] border-t border-border shrink-0">
                 <div className="flex items-center gap-2.5 px-1 mb-2">
                     <div className="w-8 h-8 rounded-full bg-primary/15 text-primary flex items-center justify-center text-xs font-bold shrink-0">
                         {(userEmail || '?').charAt(0).toUpperCase()}
