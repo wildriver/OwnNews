@@ -20,7 +20,18 @@ export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
   title: SITE_TITLE,
   description: SITE_DESC,
-  manifest: "/manifest.json",
+  manifest: "/manifest.json?v=2",
+  icons: {
+    icon: [
+      { url: "/favicon.ico?v=2", sizes: "any" },
+      { url: "/icon-192.png?v=2", sizes: "192x192", type: "image/png" },
+      { url: "/icon-512.png?v=2", sizes: "512x512", type: "image/png" },
+    ],
+    apple: [
+      { url: "/apple-touch-icon.png?v=2", sizes: "180x180", type: "image/png" },
+    ],
+    shortcut: ["/favicon.ico?v=2"],
+  },
   appleWebApp: { capable: true, title: "OwnNews", statusBarStyle: "default" },
   // SNS共有時のカード（画像は scripts/gen_ogp.py で生成）
   openGraph: {

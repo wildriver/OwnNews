@@ -78,9 +78,10 @@ export function AppSidebar({ userEmail }: { userEmail: string }) {
                 <Link
                     href="/"
                     title="OwnNews"
-                    className="w-9 h-9 rounded-xl bg-primary text-primary-foreground flex items-center justify-center font-black text-base tracking-tight hover:opacity-90 transition-opacity"
+                    className="w-9 h-9 rounded-xl overflow-hidden border border-border/80 shadow-xs hover:opacity-90 transition-opacity shrink-0"
                 >
-                    O
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src="/icon-192.png?v=2" alt="OwnNews" className="w-full h-full object-cover" />
                 </Link>
                 <button
                     type="button"
@@ -133,9 +134,17 @@ export function AppSidebar({ userEmail }: { userEmail: string }) {
     return (
         <aside className="w-60 border-r border-border bg-sidebar hidden md:flex flex-col h-full shrink-0">
             <div className="px-5 pt-5 pb-3 flex items-start justify-between gap-2">
-                <div>
-                    <h1 className="text-xl font-bold tracking-tight text-primary">OwnNews</h1>
-                    <p className="text-[10px] text-muted-foreground mt-0.5">情報的健康を保つニュース</p>
+                <div className="flex items-center gap-2.5 min-w-0">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                        src="/icon-192.png?v=2"
+                        alt="OwnNews"
+                        className="w-8 h-8 rounded-lg object-cover border border-border/80 shrink-0"
+                    />
+                    <div className="min-w-0">
+                        <h1 className="text-xl font-bold tracking-tight text-primary leading-tight">OwnNews</h1>
+                        <p className="text-[10px] text-muted-foreground mt-0.5 truncate">情報的健康を保つニュース</p>
+                    </div>
                 </div>
                 {isDualModeOnHome && (
                     <button

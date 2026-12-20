@@ -19,8 +19,8 @@ self.addEventListener('push', (event) => {
             }
             await self.registration.showNotification(title, {
                 body,
-                icon: '/icon-192.png',
-                badge: '/icon-192.png',
+                icon: '/icon-192.png?v=2',
+                badge: '/icon-192.png?v=2',
                 tag: 'ownnews-daily',
                 renotify: true,
                 data: { url: '/' },

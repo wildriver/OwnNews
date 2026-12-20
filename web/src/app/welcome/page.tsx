@@ -46,9 +46,17 @@ export default async function WelcomePage() {
             {/* ヘッダー */}
             <header className="sticky top-0 z-20 bg-background/80 backdrop-blur border-b border-border">
                 <div className="max-w-5xl mx-auto px-5 h-14 flex items-center justify-between">
-                    <div className="flex items-baseline gap-2">
-                        <span className="text-lg font-bold tracking-tight text-primary">OwnNews</span>
-                        <span className="text-[10px] text-muted-foreground hidden sm:inline">情報的健康を保つニュース</span>
+                    <div className="flex items-center gap-2">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                            src="/icon-192.png?v=2"
+                            alt="OwnNews"
+                            className="w-7 h-7 rounded-lg object-cover border border-border/80 shrink-0"
+                        />
+                        <div className="flex items-baseline gap-2">
+                            <span className="text-lg font-bold tracking-tight text-primary">OwnNews</span>
+                            <span className="text-[10px] text-muted-foreground hidden sm:inline">情報的健康を保つニュース</span>
+                        </div>
                     </div>
                     <Link
                         href="/login"
