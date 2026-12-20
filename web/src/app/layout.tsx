@@ -57,10 +57,10 @@ export default function RootLayout({
     // 描画前スクリプトが data-textsize を付与するためハイドレーション差分を許容
     <html lang="ja" suppressHydrationWarning>
       <head>
-        {/* 描画前に保存済みの表示サイズを適用してちらつきを防ぐ */}
+        {/* 描画前に保存済みの文字サイズを適用してちらつきを防ぐ */}
         <script
           dangerouslySetInnerHTML={{
-            __html: `try{var s=localStorage.getItem('ownnews_textsize');if(s)document.documentElement.dataset.textsize=s;}catch(e){}`,
+            __html: `try{var rb=localStorage.getItem('ownnews_font_base'),rm=localStorage.getItem('ownnews_font_min'),leg=localStorage.getItem('ownnews_textsize'),b=14,m=11;if(rb===null&&rm===null){if(leg==='xlarge'){b=21;m=15;}else if(leg==='large'){b=17;m=13;}}else{if(rb!==null)b=Number(rb);if(rm!==null)m=Number(rm);}if(!isFinite(b))b=14;b=Math.max(12,Math.min(22,Math.round(b)));if(!isFinite(m))m=11;m=Math.max(9,Math.min(18,b,Math.round(m)));var r=document.documentElement;r.style.setProperty('--fs-min',m+'px');r.style.setProperty('--fs-body',Math.max(m,b)+'px');r.style.setProperty('--fs-title',Math.max(m,Math.round(b*1.12))+'px');r.style.setProperty('--fs-title-lg',Math.max(m,Math.round(b*1.32))+'px');r.style.setProperty('--fs-meta',Math.max(m,Math.round(b*0.85))+'px');r.dataset.textsize=b>=20?'xlarge':b>=16?'large':'normal';}catch(e){}`,
           }}
         />
       </head>

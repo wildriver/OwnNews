@@ -9,6 +9,7 @@ import { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import { Image as ImageIcon, ImageOff } from 'lucide-react'
 import { PackArticle } from '@/lib/client/types'
 import { useLayoutPrefs } from '@/lib/client/layout-prefs'
+import { useFontPrefs } from '@/lib/client/font-prefs'
 import {
     MapGenreNode,
     MapArticleItem,
@@ -16,8 +17,11 @@ import {
     BspNode,
     buildNewsMapGenres,
     buildSquarifyTree,
+    buildTopicDiveItems,
     calcTargetWeights,
     computeAdaptiveMaxShare,
+    computeDiveCardCount,
+    DIVE_DEPTH_THRESHOLD,
     evalTreeRects,
     computeInnerTreemap,
     computeFocusCardCount,
@@ -40,9 +44,9 @@ export interface FisheyeNewsMapProps {
 
 const PRESETS = [
     { label: '1.0x 全体', depth: 0 },
-    { label: '1.7x 拡大', depth: 0.35 },
-    { label: '2.4x 深掘り', depth: 0.72 },
-    { label: '3.0x 最大', depth: 1.0 },
+    { label: '1.7x ジャンル', depth: 0.45 },
+    { label: '2.4x 深掘り', depth: 0.76 },
+    { label: '3.0x バブル核', depth: 1.0 },
 ] as const
 
 const REL_TAG_STYLE: Record<MapRelTag, string> = {
@@ -50,6 +54,7 @@ const REL_TAG_STYLE: Record<MapRelTag, string> = {
     '背景': 'bg-amber-100 text-amber-800',
     '別視点': 'bg-violet-100 text-violet-800',
     '他紙': 'bg-emerald-100 text-emerald-800',
+    '波及': 'bg-fuchsia-100 text-fuchsia-800',
     '関連': 'bg-slate-100 text-slate-700',
 }
 
@@ -130,12 +135,20 @@ function computeThumbBox(w: number, h: number, isHeroOrLead: boolean, wasShown: 
     return { tw, th }
 }
 
-function computeFocusHeaderMetrics(zoneW: number, zoneH: number) {
+function scaleFont(raw: number, min: number, max: number, fontScale: number, minFontSize: number): number {
+    const floor = Math.max(min, minFontSize)
+    const ceil = Math.max(floor, Math.round(max * Math.max(1, fontScale) * 2) / 2)
+    return clampNum(Math.round(raw * fontScale * 2) / 2, floor, ceil)
+}
+
+function computeFocusHeaderMetrics(zoneW: number, zoneH: number, fontScale: number, minFontSize: number) {
     const s = Math.sqrt(Math.max(1, zoneW * zoneH))
-    const titleFs = clampNum(Math.round(s * 0.020 * 2) / 2, 13.5, 16.5)
-    const badgeFs = clampNum(Math.round((titleFs - 3.5) * 2) / 2, 10.5, 12.5)
-    const barH = Math.round(titleFs * 1.45 + 14) // 34..38px
-    const topOff = barH + 5 // 39..43px
+    const titleFs = scaleFont(s * 0.020, 13.5, 16.5, fontScale, minFontSize)
+    const badgeFloor = Math.max(10.5, minFontSize)
+    const badgeCeil = Math.max(badgeFloor, Math.round(13.5 * Math.max(1, fontScale) * 2) / 2)
+    const badgeFs = clampNum(Math.round((titleFs - 3) * 2) / 2, badgeFloor, badgeCeil)
+    const barH = Math.round(titleFs * 1.45 + 14)
+    const topOff = barH + 5
     return { titleFs, badgeFs, barH, topOff }
 }
 
@@ -148,12 +161,16 @@ export function FisheyeNewsMap({
     headerLeft,
 }: FisheyeNewsMapProps) {
     const { mapThumbs, setMapThumbs } = useLayoutPrefs()
+    const { minSize: minFontSize, fontScale } = useFontPrefs()
     const vpRef = useRef<HTMLDivElement>(null)
     const [vpSize, setVpSize] = useState({ w: 0, h: 0 })
     const [focusId, setFocusId] = useState<string | null>(null)
     const [depth, setDepth] = useState(0)
     const [curWeights, setCurWeights] = useState<Record<string, number>>({})
     const [modalArticleId, setModalArticleId] = useState<string | null>(null)
+    const [diveArticleId, setDiveArticleId] = useState<string | null>(null)
+    const [diveHistory, setDiveHistory] = useState<string[]>([])
+    const [genrePage, setGenrePage] = useState(0)
     const [newIds, setNewIds] = useState<Set<string>>(() => new Set())
     const [failedImgIds, setFailedImgIds] = useState<Set<string>>(() => new Set())
 
@@ -161,6 +178,8 @@ export function FisheyeNewsMap({
     const targetDepthRef = useRef(0)
     const depthRef = useRef(0)
     const focusIdRef = useRef<string | null>(null)
+    const diveArticleIdRef = useRef<string | null>(null)
+    const l2TotalPagesRef = useRef(1)
     const weightsRef = useRef<Record<string, number>>({})
     const prevVisibleIdsRef = useRef<Set<string>>(new Set())
     const thumbShownRef = useRef<Set<string>>(new Set())
@@ -198,8 +217,37 @@ export function FisheyeNewsMap({
     )
     const dragStartRef = useRef<{ x: number; y: number } | null>(null)
     const dragMovedRef = useRef(0)
+    const hadMultiTouchRef = useRef(false)
+    const suppressClickUntilRef = useRef(0)
     const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map())
-    const pinchRef = useRef<{ dist: number; genreId: string | null } | null>(null)
+    const twoFingerRef = useRef<{
+        dist0: number
+        lastDist: number
+        mid0: { x: number; y: number }
+        mode: 'undecided' | 'pinch' | 'pan'
+        genreId: string | null
+        articleId: string | null
+        panApplied: boolean
+    } | null>(null)
+
+    const setDiveAnchor = useCallback((articleId: string | null, pushPrev = false) => {
+        if (!articleId) {
+            diveArticleIdRef.current = null
+            setDiveArticleId(null)
+            setDiveHistory([])
+            return
+        }
+        const prevId = diveArticleIdRef.current
+        if (pushPrev && prevId && prevId !== articleId) {
+            setDiveHistory(prev => (prev[prev.length - 1] === prevId ? prev : [...prev.slice(-11), prevId]))
+        }
+        diveArticleIdRef.current = articleId
+        setDiveArticleId(articleId)
+    }, [])
+
+    useEffect(() => {
+        setGenrePage(0)
+    }, [focusId])
 
     const genres = useMemo(
         () => buildNewsMapGenres(articles, userVector, filterStrength, seenIds, dismissedIds, 10),
@@ -208,12 +256,16 @@ export function FisheyeNewsMap({
 
     const genreKey = useMemo(() => genres.map(g => g.id).join('|'), [genres])
 
-    const targetMaxShareFor = useCallback((focusGenreId: string | null) => {
+    const targetMaxShareFor = useCallback((focusGenreId: string | null, targetDepth?: number) => {
         const fg = genres.find(g => g.id === focusGenreId) || genres[0]
-        return computeAdaptiveMaxShare(fg?.articles.length ?? 20, vpSizeRef.current.w, vpSizeRef.current.h)
-    }, [genres])
+        const effectiveDepth = targetDepth ?? depthRef.current
+        const isDiveTarget = effectiveDepth >= DIVE_DEPTH_THRESHOLD
+        const count = isDiveTarget ? Math.max(18, fg?.articles.length ?? 20) : (fg?.articles.length ?? 20)
+        const base = computeAdaptiveMaxShare(count, vpSizeRef.current.w, vpSizeRef.current.h, fontScale)
+        return isDiveTarget ? Math.max(0.76, base) : base
+    }, [genres, fontScale])
 
-    // ジャンル集合またはビューポートサイズが変化したとき、フォーカスと重みを安全に初期化・更新
+    // ジャンル集合・ビューポートサイズ・文字サイズが変化したとき、フォーカスと重みを安全に初期化・更新
     useEffect(() => {
         if (genres.length === 0) {
             prevGenreKeyRef.current = genreKey
@@ -222,23 +274,25 @@ export function FisheyeNewsMap({
             setFocusId(null)
             return
         }
-        const isResizeOnly = prevGenreKeyRef.current === genreKey && prevGenresRef.current === genres
+        const isLayoutOnly = prevGenreKeyRef.current === genreKey && prevGenresRef.current === genres
         prevGenreKeyRef.current = genreKey
         prevGenresRef.current = genres
-        if (isResizeOnly && animRef.current !== null) return
+        if (isLayoutOnly && animRef.current !== null) return
 
         const exists = focusIdRef.current && genres.some(g => g.id === focusIdRef.current)
         const nextFocus = exists ? focusIdRef.current! : genres[0].id
         focusIdRef.current = nextFocus
         setFocusId(nextFocus)
         const fg = genres.find(g => g.id === nextFocus) || genres[0]
-        const maxShare = computeAdaptiveMaxShare(fg.articles.length, vpSize.w, vpSize.h)
+        const isDiveTarget = depthRef.current >= DIVE_DEPTH_THRESHOLD
+        const baseShare = computeAdaptiveMaxShare(isDiveTarget ? Math.max(18, fg.articles.length) : fg.articles.length, vpSize.w, vpSize.h, fontScale)
+        const maxShare = isDiveTarget ? Math.max(0.76, baseShare) : baseShare
         const nextW = calcTargetWeights(genres, nextFocus, depthRef.current, maxShare)
         weightsRef.current = nextW
         setCurWeights(nextW)
-    }, [genreKey, genres, vpSize.w, vpSize.h])
+    }, [genreKey, genres, vpSize.w, vpSize.h, fontScale])
 
-    // ResizeObserver でビューポート実測サイズを追従（上下左右余白ゼロ）
+    // ResizeObserver + visualViewport でビューポート実測サイズを追従（iPad Safari ツールバー伸縮対応）
     useEffect(() => {
         const el = vpRef.current
         if (!el) return
@@ -252,7 +306,13 @@ export function FisheyeNewsMap({
         update()
         const ro = new ResizeObserver(update)
         ro.observe(el)
-        return () => ro.disconnect()
+        window.addEventListener('resize', update)
+        window.visualViewport?.addEventListener('resize', update)
+        return () => {
+            ro.disconnect()
+            window.removeEventListener('resize', update)
+            window.visualViewport?.removeEventListener('resize', update)
+        }
     }, [])
 
     // 基準レイアウトから固定 BSP ツリーを生成（リサイズ時／ジャンル構成変更時のみ再構築）
@@ -295,7 +355,7 @@ export function FisheyeNewsMap({
                 genres,
                 focusIdRef.current,
                 targetDepthRef.current,
-                targetMaxShareFor(focusIdRef.current)
+                targetMaxShareFor(focusIdRef.current, targetDepthRef.current)
             )
             const curD = depthRef.current
             const nextD = curD + (targetDepthRef.current - curD) * 0.24
@@ -342,12 +402,48 @@ export function FisheyeNewsMap({
             genres,
             focusIdRef.current,
             clamped,
-            targetMaxShareFor(focusIdRef.current)
+            targetMaxShareFor(focusIdRef.current, clamped)
         )
         weightsRef.current = nextW
         setDepth(clamped)
         setCurWeights(nextW)
     }, [genres, stopAnim, targetMaxShareFor])
+
+    const enterDive = useCallback((articleId: string, genreId?: string | null, pushPrev = false) => {
+        setDiveAnchor(articleId, pushPrev)
+        triggerHaptic('selection')
+        animateTo(genreId ?? focusIdRef.current, Math.max(0.76, targetDepthRef.current))
+    }, [animateTo, setDiveAnchor])
+
+    const exitDiveToGenre = useCallback(() => {
+        setDiveAnchor(null)
+        triggerHaptic('selection')
+        animateTo(focusIdRef.current, 0.45)
+    }, [animateTo, setDiveAnchor])
+
+    const stepGenrePage = useCallback((delta: number) => {
+        setGenrePage(prev => {
+            const next = clampNum(prev + delta, 0, Math.max(0, l2TotalPagesRef.current - 1))
+            if (next !== prev) triggerHaptic('selection')
+            return next
+        })
+    }, [])
+
+    const handleDepthTransition = useCallback((nextDepth: number, targetGenreId: string | null, hitArticleId: string | null) => {
+        const prevDepth = targetDepthRef.current
+        const clamped = clampNum(nextDepth, 0, 1)
+        if (prevDepth < DIVE_DEPTH_THRESHOLD && clamped >= DIVE_DEPTH_THRESHOLD) {
+            if (hitArticleId) {
+                setDiveAnchor(hitArticleId, false)
+            } else if (!diveArticleIdRef.current) {
+                const g = genres.find(x => x.id === (targetGenreId || focusIdRef.current)) || genres[0]
+                if (g?.articles[0]) setDiveAnchor(g.articles[0].article.id, false)
+            }
+        } else if (clamped < DIVE_DEPTH_THRESHOLD && diveArticleIdRef.current !== null) {
+            setDiveAnchor(null)
+        }
+        return clamped
+    }, [genres, setDiveAnchor])
 
     // Escape キーで中央モーダルを閉じる
     useEffect(() => {
@@ -359,89 +455,34 @@ export function FisheyeNewsMap({
         return () => window.removeEventListener('keydown', onKey)
     }, [modalArticleId])
 
-    // ホイールズーム（カーソル直下のジャンルをそのまま膨張・収縮）
+    // ホイールズーム（カーソル直下のジャンル展開 → 記事直上ズームでバブル深掘りへダイブ）
     useEffect(() => {
         const el = vpRef.current
         if (!el) return
         const onWheel = (e: WheelEvent) => {
             e.preventDefault()
-            const targetEl = (e.target as HTMLElement | null)?.closest('[data-genre]')
-            const hitGenre = targetEl?.getAttribute('data-genre') || focusIdRef.current
+            const target = e.target as HTMLElement | null
+            const hitGenre = target?.closest('[data-genre]')?.getAttribute('data-genre') || focusIdRef.current
+            const hitArticleId = target?.closest('[data-article-id]')?.getAttribute('data-article-id') || null
             const delta = -e.deltaY * 0.0018
             if (delta > 0 && hitGenre && hitGenre !== focusIdRef.current) {
-                animateTo(hitGenre, Math.max(0.36, targetDepthRef.current + delta))
+                setDiveAnchor(null)
+                animateTo(hitGenre, Math.max(0.42, targetDepthRef.current + delta))
             } else {
-                setDepthImmediate(focusIdRef.current, targetDepthRef.current + delta)
+                const nextDepth = handleDepthTransition(targetDepthRef.current + delta, hitGenre, hitArticleId)
+                setDepthImmediate(focusIdRef.current, nextDepth)
             }
         }
         el.addEventListener('wheel', onWheel, { passive: false })
         return () => el.removeEventListener('wheel', onWheel)
-    }, [animateTo, setDepthImmediate])
+    }, [animateTo, handleDepthTransition, setDepthImmediate, setDiveAnchor])
 
-    const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-        pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
-        if (pointersRef.current.size === 2) {
-            const pts = [...pointersRef.current.values()]
-            const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y)
-            const midX = (pts[0].x + pts[1].x) / 2
-            const midY = (pts[0].y + pts[1].y) / 2
-            const el = document.elementFromPoint(midX, midY)?.closest('[data-genre]')
-            pinchRef.current = { dist, genreId: el?.getAttribute('data-genre') || focusIdRef.current }
-            dragStartRef.current = null
-            return
-        }
-        dragStartRef.current = { x: e.clientX, y: e.clientY }
-        dragMovedRef.current = 0
-    }
-
-    const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-        if (!pointersRef.current.has(e.pointerId)) return
-        pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
-
-        if (pointersRef.current.size === 2 && pinchRef.current) {
-            const pts = [...pointersRef.current.values()]
-            const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y)
-            const diff = dist - pinchRef.current.dist
-            if (Math.abs(diff) > 2) {
-                pinchRef.current.dist = dist
-                const delta = diff * 0.004
-                const targetGenre = pinchRef.current.genreId || focusIdRef.current
-                if (delta > 0 && targetGenre && targetGenre !== focusIdRef.current) {
-                    setDepthImmediate(targetGenre, Math.max(0.28, targetDepthRef.current + delta))
-                } else {
-                    setDepthImmediate(focusIdRef.current, targetDepthRef.current + delta)
-                }
-            }
-            return
-        }
-
-        if (dragStartRef.current) {
-            dragMovedRef.current = Math.hypot(
-                e.clientX - dragStartRef.current.x,
-                e.clientY - dragStartRef.current.y
-            )
-        }
-    }
-
-    const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-        pointersRef.current.delete(e.pointerId)
-        if (pointersRef.current.size < 2) {
-            pinchRef.current = null
-        }
-        const start = dragStartRef.current
-        dragStartRef.current = null
-        if (!start || pointersRef.current.size > 0) return
-
-        const dx = e.clientX - start.x
-        const dy = e.clientY - start.y
-        if (Math.hypot(dx, dy) < 42) return
-
-        // 2D スワイプで隣接ジャンルへフォーカス移動
+    const switchGenreByVector = useCallback((dx: number, dy: number): boolean => {
         const dirX = -dx
         const dirY = -dy
         const list = rectsRef.current
         const cur = list.find(r => r.genre.id === focusIdRef.current)
-        if (!cur) return
+        if (!cur) return false
 
         const cx = cur.rx + cur.rw / 2
         const cy = cur.ry + cur.rh / 2
@@ -466,32 +507,166 @@ export function FisheyeNewsMap({
             }
         }
         if (bestId) {
+            setDiveAnchor(null)
             triggerHaptic('selection')
-            animateTo(bestId, Math.max(0.56, depthRef.current))
+            animateTo(bestId, Math.max(0.45, Math.min(0.56, depthRef.current)))
+            return true
+        }
+        return false
+    }, [animateTo, setDiveAnchor])
+
+    const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+        pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+        if (pointersRef.current.size >= 2) {
+            hadMultiTouchRef.current = true
+            suppressClickUntilRef.current = performance.now() + 400
+            const pts = [...pointersRef.current.values()]
+            const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y)
+            const midX = (pts[0].x + pts[1].x) / 2
+            const midY = (pts[0].y + pts[1].y) / 2
+            const hitEl = document.elementFromPoint(midX, midY)
+            twoFingerRef.current = {
+                dist0: dist,
+                lastDist: dist,
+                mid0: { x: midX, y: midY },
+                mode: 'undecided',
+                genreId: hitEl?.closest('[data-genre]')?.getAttribute('data-genre') || focusIdRef.current,
+                articleId: hitEl?.closest('[data-article-id]')?.getAttribute('data-article-id') || null,
+                panApplied: false,
+            }
+            dragStartRef.current = null
+            return
+        }
+        hadMultiTouchRef.current = false
+        dragStartRef.current = { x: e.clientX, y: e.clientY }
+        dragMovedRef.current = 0
+    }
+
+    const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+        if (!pointersRef.current.has(e.pointerId)) return
+        pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+
+        if (pointersRef.current.size === 2 && twoFingerRef.current) {
+            hadMultiTouchRef.current = true
+            suppressClickUntilRef.current = performance.now() + 400
+            const pts = [...pointersRef.current.values()]
+            const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y)
+            const midX = (pts[0].x + pts[1].x) / 2
+            const midY = (pts[0].y + pts[1].y) / 2
+            const tf = twoFingerRef.current
+            const distDelta = Math.abs(dist - tf.dist0)
+            const midDelta = Math.hypot(midX - tf.mid0.x, midY - tf.mid0.y)
+
+            if (tf.mode === 'undecided' && Math.max(distDelta, midDelta) >= 12) {
+                tf.mode = distDelta >= midDelta * 0.85 ? 'pinch' : 'pan'
+            }
+
+            if (tf.mode === 'pinch') {
+                const diff = dist - tf.lastDist
+                if (Math.abs(diff) > 1.5) {
+                    tf.lastDist = dist
+                    const delta = diff * 0.004
+                    const targetGenre = tf.genreId || focusIdRef.current
+                    if (delta > 0 && targetGenre && targetGenre !== focusIdRef.current) {
+                        setDiveAnchor(null)
+                        setDepthImmediate(targetGenre, Math.max(0.42, targetDepthRef.current + delta))
+                    } else {
+                        const nextDepth = handleDepthTransition(targetDepthRef.current + delta, targetGenre, tf.articleId)
+                        setDepthImmediate(focusIdRef.current, nextDepth)
+                    }
+                }
+            } else if (tf.mode === 'pan' && !tf.panApplied && midDelta >= 56) {
+                tf.panApplied = true
+                const dx = midX - tf.mid0.x
+                const dy = midY - tf.mid0.y
+                const inL2 = depthRef.current > 0.04 && depthRef.current < DIVE_DEPTH_THRESHOLD
+                if (inL2 && Math.abs(dy) >= Math.abs(dx) && l2TotalPagesRef.current > 1) {
+                    stepGenrePage(dy < 0 ? 1 : -1)
+                } else {
+                    const switched = switchGenreByVector(dx, dy)
+                    if (!switched && depthRef.current >= DIVE_DEPTH_THRESHOLD && dy > 0 && Math.abs(dy) >= Math.abs(dx)) {
+                        exitDiveToGenre()
+                    }
+                }
+            }
+            return
+        }
+
+        if (dragStartRef.current) {
+            const moved = Math.hypot(
+                e.clientX - dragStartRef.current.x,
+                e.clientY - dragStartRef.current.y
+            )
+            if (moved > dragMovedRef.current) dragMovedRef.current = moved
+            if (dragMovedRef.current > 8) suppressClickUntilRef.current = performance.now() + 400
+        }
+    }
+
+    const handlePointerCancel = (e: React.PointerEvent<HTMLDivElement>) => {
+        pointersRef.current.delete(e.pointerId)
+        if (pointersRef.current.size < 2) twoFingerRef.current = null
+        dragStartRef.current = null
+        suppressClickUntilRef.current = performance.now() + 400
+        if (pointersRef.current.size === 0) hadMultiTouchRef.current = false
+    }
+
+    const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+        pointersRef.current.delete(e.pointerId)
+        if (pointersRef.current.size < 2) {
+            twoFingerRef.current = null
+        }
+        if (hadMultiTouchRef.current) {
+            suppressClickUntilRef.current = performance.now() + 400
+            dragStartRef.current = null
+            if (pointersRef.current.size === 0) hadMultiTouchRef.current = false
+            return
+        }
+        if (dragMovedRef.current > 8) {
+            suppressClickUntilRef.current = performance.now() + 400
+        }
+        const start = dragStartRef.current
+        dragStartRef.current = null
+        if (!start || pointersRef.current.size > 0) return
+
+        const dx = e.clientX - start.x
+        const dy = e.clientY - start.y
+        if (Math.hypot(dx, dy) < 42) return
+
+        switchGenreByVector(dx, dy)
+    }
+
+    const handleClickCapture = (e: React.MouseEvent<HTMLDivElement>) => {
+        if (dragMovedRef.current > 8 || hadMultiTouchRef.current || performance.now() < suppressClickUntilRef.current) {
+            e.stopPropagation()
+            e.preventDefault()
         }
     }
 
     const handleContextTileTap = (genreId: string) => {
-        if (dragMovedRef.current > 10) return
+        if (dragMovedRef.current > 8 || hadMultiTouchRef.current || performance.now() < suppressClickUntilRef.current) return
+        setDiveAnchor(null)
         triggerHaptic('selection')
-        if (depthRef.current <= 0.04) animateTo(genreId, 0.56)
-        else animateTo(genreId, Math.max(0.56, depthRef.current))
+        animateTo(genreId, 0.45)
     }
 
     const handleArticleTap = (articleId: string) => {
-        if (dragMovedRef.current > 10) return
+        if (dragMovedRef.current > 8 || hadMultiTouchRef.current || performance.now() < suppressClickUntilRef.current) return
         triggerHaptic('selection')
         noteOpenSurface(articleId, 'news_map')
         setModalArticleId(articleId)
     }
 
     const isZoomed = depth > 0.04
+    const isDive = depth >= DIVE_DEPTH_THRESHOLD
     const focusedGenre = genres.find(g => g.id === focusId) || genres[0] || null
 
     // 表示中カード ID とサムネイル表示集合を算出し、新規出現カードとハプティクス発火を検知
     const layoutInfo = useMemo(() => {
         const gap = 5
         let focusArticleCount = 1
+        let diveCrossCount = 0
+        let l2TotalPages = 1
+        let l2Page = 0
         const nextIds = new Set<string>()
         const nextThumbIds = new Set<string>()
         const thumbByArticle = new Map<string, ThumbBox>()
@@ -513,15 +688,31 @@ export function FisheyeNewsMap({
             const h = Math.max(24, r.rh - gap)
             const isFocused = isZoomed && r.genre.id === focusId
             if (isFocused) {
-                const count = computeFocusCardCount(w, h, depth, r.genre.articles.length)
-                focusArticleCount = count
                 const iPad = 6
-                const { topOff } = computeFocusHeaderMetrics(w, h)
+                const { topOff } = computeFocusHeaderMetrics(w, h, fontScale, minFontSize)
                 const ix = x + iPad
                 const iy = y + topOff
                 const iw = Math.max(48, w - iPad * 2)
                 const ih = Math.max(48, h - topOff - iPad)
-                const items = r.genre.articles.slice(0, count)
+
+                let items: MapArticleItem[]
+                if (isDive) {
+                    const anchorArticle = (diveArticleId ? articles.find(a => a.id === diveArticleId) : null) ?? r.genre.articles[0]?.article ?? null
+                    const count = computeDiveCardCount(w, h, depth, 8, fontScale)
+                    items = anchorArticle
+                        ? buildTopicDiveItems(anchorArticle, articles, userVector, seenIds, dismissedIds, count, depth)
+                        : []
+                    diveCrossCount = items.filter(it => it.isCrossGenre).length
+                } else {
+                    const pageSize = computeFocusCardCount(w, h, depth, r.genre.articles.length, fontScale)
+                    const totalPages = Math.max(1, Math.ceil(r.genre.articles.length / Math.max(1, pageSize)))
+                    const safePage = Math.min(genrePage, totalPages - 1)
+                    l2TotalPages = totalPages
+                    l2Page = safePage
+                    items = r.genre.articles.slice(safePage * pageSize, (safePage + 1) * pageSize)
+                }
+
+                focusArticleCount = items.length
                 const cardRects = computeInnerTreemap(items, ix, iy, iw, ih)
                 innerByGenre.set(r.genre.id, cardRects)
                 for (const c of cardRects) {
@@ -538,8 +729,12 @@ export function FisheyeNewsMap({
                 }
             }
         }
-        return { focusArticleCount, nextIds, nextThumbIds, thumbByArticle, innerByGenre }
-    }, [rects, isZoomed, focusId, depth, mapThumbs, failedImgIds])
+        return { focusArticleCount, diveCrossCount, l2TotalPages, l2Page, nextIds, nextThumbIds, thumbByArticle, innerByGenre }
+    }, [rects, isZoomed, isDive, focusId, depth, mapThumbs, failedImgIds, fontScale, minFontSize, diveArticleId, articles, userVector, seenIds, dismissedIds, genrePage])
+
+    useEffect(() => {
+        l2TotalPagesRef.current = layoutInfo.l2TotalPages
+    }, [layoutInfo.l2TotalPages])
 
     useEffect(() => {
         const prev = prevVisibleIdsRef.current
@@ -603,7 +798,9 @@ export function FisheyeNewsMap({
                         >
                             {!isZoomed || !focusedGenre
                                 ? '全体俯瞰 · ジャンルを選んでズーム'
-                                : `${focusedGenre.name} 拡大中（${layoutInfo.focusArticleCount}/${focusedGenre.articles.length}件）`}
+                                : isDive
+                                    ? `${focusedGenre.name} バブル深掘り（核1＋関連${Math.max(0, layoutInfo.focusArticleCount - 1)}件）`
+                                    : `${focusedGenre.name} ジャンル展開（${layoutInfo.focusArticleCount}/${focusedGenre.articles.length}件）`}
                         </span>
                     </div>
 
@@ -627,7 +824,14 @@ export function FisheyeNewsMap({
                                 <button
                                     key={p.label}
                                     type="button"
-                                    onClick={() => animateTo(focusIdRef.current, p.depth)}
+                                    onClick={() => {
+                                        if (p.depth < DIVE_DEPTH_THRESHOLD) {
+                                            setDiveAnchor(null)
+                                        } else if (!diveArticleIdRef.current && focusedGenre?.articles[0]) {
+                                            setDiveAnchor(focusedGenre.articles[0].article.id, false)
+                                        }
+                                        animateTo(focusIdRef.current, p.depth)
+                                    }}
                                     className={`px-2 py-1 text-[10px] font-bold rounded transition-colors cursor-pointer whitespace-nowrap ${
                                         idx === bestPreset
                                             ? 'bg-primary text-primary-foreground'
@@ -641,7 +845,10 @@ export function FisheyeNewsMap({
                         {isZoomed && (
                             <button
                                 type="button"
-                                onClick={() => animateTo(focusIdRef.current, 0)}
+                                onClick={() => {
+                                    setDiveAnchor(null)
+                                    animateTo(focusIdRef.current, 0)
+                                }}
                                 className="h-7 px-2.5 rounded-md border border-border bg-background hover:bg-accent hover:text-accent-foreground hover:border-primary/40 text-[10px] font-bold cursor-pointer whitespace-nowrap transition-colors"
                             >
                                 全体俯瞰へ
@@ -657,7 +864,8 @@ export function FisheyeNewsMap({
                         onPointerDown={handlePointerDown}
                         onPointerMove={handlePointerMove}
                         onPointerUp={handlePointerUp}
-                        onPointerCancel={handlePointerUp}
+                        onPointerCancel={handlePointerCancel}
+                        onClickCapture={handleClickCapture}
                         className="flex-1 min-w-0 min-h-0 relative overflow-hidden touch-none bg-[#E6E8E2]"
                     >
                         {rects.map(r => {
@@ -672,8 +880,8 @@ export function FisheyeNewsMap({
                             if (isFocused) {
                                 const cardRects = layoutInfo.innerByGenre.get(g.id) ?? []
                                 const count = cardRects.length
-                                const remaining = Math.max(0, g.articles.length - count)
-                                const { titleFs: focusTitleFs, badgeFs: focusBadgeFs, barH: focusBarH } = computeFocusHeaderMetrics(w, h)
+                                const { titleFs: focusTitleFs, badgeFs: focusBadgeFs, barH: focusBarH } = computeFocusHeaderMetrics(w, h, fontScale, minFontSize)
+                                const diveRelCount = Math.max(0, count - 1)
                                 return (
                                     <div key={`focus-group-${g.id}`}>
                                         <div
@@ -683,17 +891,78 @@ export function FisheyeNewsMap({
                                         >
                                             <div
                                                 style={{ backgroundColor: g.color, height: focusBarH }}
-                                                className="px-3.5 flex items-center justify-between gap-2 pointer-events-auto text-white"
+                                                className="px-2.5 sm:px-3.5 flex items-center justify-between gap-2 pointer-events-auto text-white"
                                             >
-                                                <span style={{ fontSize: focusTitleFs }} className="font-black truncate tracking-[0.01em]">
-                                                    {g.name}（フォーカス拡大中）
-                                                </span>
-                                                <span
-                                                    style={{ fontSize: focusBadgeFs }}
-                                                    className="font-extrabold text-white bg-white/20 px-2.5 py-0.5 rounded-full border border-white/25 tnum shrink-0"
-                                                >
-                                                    {count}/{g.articles.length}件{remaining > 0 ? ` · ズームで+${remaining}` : ' · 全展開'}
-                                                </span>
+                                                <div className="flex items-center gap-1.5 min-w-0">
+                                                    {isDive && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={exitDiveToGenre}
+                                                            style={{ fontSize: Math.max(10, focusBadgeFs) }}
+                                                            className="font-extrabold text-white bg-white/20 hover:bg-white/30 px-2 py-0.5 rounded-md border border-white/25 cursor-pointer shrink-0 whitespace-nowrap transition-colors"
+                                                        >
+                                                            ← ジャンル
+                                                        </button>
+                                                    )}
+                                                    {isDive && diveHistory.length > 0 && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => {
+                                                                const prevId = diveHistory[diveHistory.length - 1]
+                                                                setDiveHistory(prev => prev.slice(0, -1))
+                                                                diveArticleIdRef.current = prevId
+                                                                setDiveArticleId(prevId)
+                                                                triggerHaptic('selection')
+                                                            }}
+                                                            style={{ fontSize: Math.max(10, focusBadgeFs) }}
+                                                            className="hidden sm:inline-flex font-extrabold text-white bg-white/20 hover:bg-white/30 px-2 py-0.5 rounded-md border border-white/25 cursor-pointer shrink-0 whitespace-nowrap transition-colors"
+                                                        >
+                                                            ← 前の記事
+                                                        </button>
+                                                    )}
+                                                    <span style={{ fontSize: focusTitleFs }} className="font-black truncate tracking-[0.01em]">
+                                                        {isDive
+                                                            ? `${g.name} · ${depth >= 0.88 ? 'バブル核' : 'バブル深掘り'}`
+                                                            : `${g.name}（ジャンル展開）`}
+                                                    </span>
+                                                </div>
+                                                <div className="flex items-center gap-1.5 shrink-0">
+                                                    {!isDive && layoutInfo.l2TotalPages > 1 && (
+                                                        <div className="inline-flex items-center bg-white/15 rounded-full border border-white/25 overflow-hidden">
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => stepGenrePage(-1)}
+                                                                disabled={layoutInfo.l2Page <= 0}
+                                                                aria-label="前のページ"
+                                                                style={{ fontSize: focusBadgeFs }}
+                                                                className="px-2 py-0.5 font-black hover:bg-white/20 disabled:opacity-40 cursor-pointer"
+                                                            >
+                                                                ‹
+                                                            </button>
+                                                            <span style={{ fontSize: focusBadgeFs }} className="px-1 font-extrabold tnum">
+                                                                {layoutInfo.l2Page + 1}/{layoutInfo.l2TotalPages}
+                                                            </span>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => stepGenrePage(1)}
+                                                                disabled={layoutInfo.l2Page >= layoutInfo.l2TotalPages - 1}
+                                                                aria-label="次のページ"
+                                                                style={{ fontSize: focusBadgeFs }}
+                                                                className="px-2 py-0.5 font-black hover:bg-white/20 disabled:opacity-40 cursor-pointer"
+                                                            >
+                                                                ›
+                                                            </button>
+                                                        </div>
+                                                    )}
+                                                    <span
+                                                        style={{ fontSize: focusBadgeFs }}
+                                                        className="font-extrabold text-white bg-white/20 px-2.5 py-0.5 rounded-full border border-white/25 tnum shrink-0 whitespace-nowrap"
+                                                    >
+                                                        {isDive
+                                                            ? `核1 + 関連${diveRelCount}件${layoutInfo.diveCrossCount > 0 ? ` · 他ジャンル${layoutInfo.diveCrossCount}` : ''}`
+                                                            : `${count}/${g.articles.length}件`}
+                                                    </span>
+                                                </div>
                                             </div>
                                         </div>
 
@@ -712,15 +981,15 @@ export function FisheyeNewsMap({
                                             const cs = Math.sqrt(cArea)
                                             const cBig = cArea > 50000
                                             const titleFs = isLead
-                                                ? clampNum(Math.round(cs * 0.062 * 2) / 2, 12, 22)
-                                                : (cw < 94 ? 9.5 : clampNum(Math.round(cs * 0.054 * 2) / 2, 10.5, 18.5))
-                                            const sumFs = cw < 105 ? 8.5 : clampNum(Math.round(cs * 0.042 * 2) / 2, 9.5, 13.5)
-                                            const metaFs = clampNum(Math.round(cs * 0.036 * 2) / 2, 8.5, 11.5)
+                                                ? scaleFont(cs * 0.062, 12, 22, fontScale, minFontSize)
+                                                : (cw < 94 ? scaleFont(9.5, 9.5, 11.5, fontScale, minFontSize) : scaleFont(cs * 0.054, 10.5, 18.5, fontScale, minFontSize))
+                                            const sumFs = cw < 105 ? scaleFont(8.5, 8.5, 10.5, fontScale, minFontSize) : scaleFont(cs * 0.042, 9.5, 13.5, fontScale, minFontSize)
+                                            const metaFs = scaleFont(cs * 0.036, 8.5, 11.5, fontScale, minFontSize)
                                             const summary = stripHtml(c.article.summary).slice(0, 120)
-                                            const showSum = ch >= 110 && cw >= 95 && !!summary
+                                            const showSum = ch >= Math.round(110 * Math.max(1, fontScale * 0.92)) && cw >= 95 && !!summary
                                             const nut = sumNutrients(c.article)
                                             const hasNutri = nut.fact > 0 || nut.context > 0 || nut.perspective > 0
-                                            const showNutriFooter = hasNutri && cw >= 130
+                                            const showNutriFooter = hasNutri && cw >= Math.round(175 * Math.max(1, fontScale))
                                             const srcLabel = cleanSourceName(c.article)
                                             const timeLabel = cw > 110 ? formatTimeShort(c.article.published || c.article.collected_at) : ''
                                             const clampSmallTitle = ch < 105 && !thumb
@@ -737,22 +1006,84 @@ export function FisheyeNewsMap({
                                                 : isRel
                                                     ? 'from-[#F8FBFF]'
                                                     : 'from-white'
+                                            const isCross = isDive && !!c.isCrossGenre && !!c.sourceColor
                                             const cardAccentStyle: React.CSSProperties = isLead
                                                 ? { borderTopColor: g.color, borderTopWidth: 3 }
-                                                : !isRel
-                                                    ? { borderLeftColor: g.color, borderLeftWidth: 3 }
-                                                    : {}
+                                                : isCross
+                                                    ? { borderLeftColor: c.sourceColor, borderLeftWidth: 3.5 }
+                                                    : !isRel
+                                                        ? { borderLeftColor: g.color, borderLeftWidth: 3 }
+                                                        : {}
+                                            const diveKeywords = isDive && isLead ? (c.article.category_minor || []).slice(0, cw >= 290 ? 3 : 2) : []
+                                            const canHopDive = isDive
+                                                ? (!isLead && cw >= 155)
+                                                : cw >= 145
+                                            const nextDiveGenre = c.sourceGenre && genres.some(x => x.id === c.sourceGenre) ? c.sourceGenre : g.id
 
                                             return (
                                                 <article
                                                     key={c.article.id}
                                                     data-genre={g.id}
+                                                    data-article-id={c.article.id}
                                                     onClick={() => handleArticleTap(c.article.id)}
                                                     style={{ left: cx, top: cy, width: cw, height: ch, zIndex: isLead ? 9 : 8, ...cardAccentStyle }}
                                                     className={`absolute rounded-[9px] ${cBig ? 'px-3 py-2.5' : 'px-2 py-1.5'} flex flex-col overflow-hidden cursor-pointer shadow-[0_1.5px_5px_rgba(0,0,0,0.045)] hover:border-[#0E9F6E] hover:shadow-[0_6px_16px_rgba(14,159,110,0.2)] hover:!z-20 transition-[border-color,box-shadow] ${cardBorder} ${isNew ? 'animate-in fade-in zoom-in-95 duration-200' : ''}`}
                                                 >
                                                     <div className="flex items-center gap-1 mb-1 flex-wrap shrink-0">
-                                                        {isLead ? (
+                                                        {isDive && isLead ? (
+                                                            <>
+                                                                <span
+                                                                    style={{ fontSize: metaFs, backgroundColor: g.color, color: '#ffffff' }}
+                                                                    className="font-extrabold px-1.5 py-0.5 leading-tight rounded-[3.5px]"
+                                                                >
+                                                                    バブル核
+                                                                </span>
+                                                                {cw > 135 && c.papers > 1 && (
+                                                                    <span style={{ fontSize: metaFs }} className="font-bold px-1.5 py-0.5 leading-tight rounded-[3px] bg-[#EDF3F0] text-[#365044] tnum">
+                                                                        {c.papers}紙
+                                                                    </span>
+                                                                )}
+                                                                {cw >= 200 && diveKeywords.map(kw => (
+                                                                    <span
+                                                                        key={kw}
+                                                                        style={{ fontSize: Math.max(9.5, metaFs - 0.5) }}
+                                                                        className="font-bold px-1.5 py-0.5 leading-tight rounded-[3px] bg-secondary text-secondary-foreground truncate max-w-[96px]"
+                                                                    >
+                                                                        #{kw}
+                                                                    </span>
+                                                                ))}
+                                                            </>
+                                                        ) : isDive && isCross ? (
+                                                            <>
+                                                                <span style={{ fontSize: metaFs }} className={`font-extrabold px-1.5 py-0.5 leading-tight rounded-[3px] ${REL_TAG_STYLE['波及']}`}>
+                                                                    波及
+                                                                </span>
+                                                                <span
+                                                                    style={{ fontSize: metaFs, backgroundColor: c.sourceColor, color: '#ffffff' }}
+                                                                    className="font-bold px-1.5 py-0.5 leading-tight rounded-[3px]"
+                                                                >
+                                                                    {displayGenreName(c.sourceGenre || '', true)}
+                                                                </span>
+                                                                {(c.affinityPct ?? 0) >= 20 && cw >= 165 && (
+                                                                    <span style={{ fontSize: metaFs }} className="font-bold px-1.5 py-0.5 leading-tight rounded-[3px] bg-[#EDF3F0] text-[#365044] tnum">
+                                                                        関連{c.affinityPct}%
+                                                                    </span>
+                                                                )}
+                                                            </>
+                                                        ) : isDive && !isLead ? (
+                                                            <>
+                                                                {c.tag && (
+                                                                    <span style={{ fontSize: metaFs }} className={`font-extrabold px-1.5 py-0.5 leading-tight rounded-[3px] ${REL_TAG_STYLE[c.tag]}`}>
+                                                                        {c.tag}
+                                                                    </span>
+                                                                )}
+                                                                {(c.affinityPct ?? 0) >= 20 && cw >= 150 && (
+                                                                    <span style={{ fontSize: metaFs }} className="font-bold px-1.5 py-0.5 leading-tight rounded-[3px] bg-[#EDF3F0] text-[#365044] tnum">
+                                                                        関連{c.affinityPct}%
+                                                                    </span>
+                                                                )}
+                                                            </>
+                                                        ) : isLead ? (
                                                             <>
                                                                 <span
                                                                     style={{ fontSize: metaFs, backgroundColor: g.color, color: '#ffffff' }}
@@ -837,21 +1168,21 @@ export function FisheyeNewsMap({
                                                             ) : null}
                                                         </div>
                                                         <div className="flex items-center gap-1.5 shrink-0 text-[#707874]">
-                                                            {showNutriFooter && srcLabel && cw > 210 && (
+                                                            {showNutriFooter && srcLabel && cw > Math.round(215 * Math.max(1, fontScale)) && (
                                                                 <span className="truncate max-w-[96px]">{srcLabel}</span>
                                                             )}
                                                             {timeLabel && <span>{timeLabel}</span>}
-                                                            {isLead && remaining > 0 && cw > 155 && (
+                                                            {canHopDive && (
                                                                 <button
                                                                     type="button"
                                                                     onClick={(e) => {
                                                                         e.stopPropagation()
-                                                                        animateTo(g.id, Math.min(1, targetDepthRef.current + 0.24))
+                                                                        enterDive(c.article.id, isDive ? nextDiveGenre : g.id, isDive)
                                                                     }}
                                                                     style={{ fontSize: metaFs }}
                                                                     className="font-extrabold text-[#1D4ED8] bg-[#EFF6FF] border border-[#DBEAFE] px-1.5 py-0.5 rounded hover:bg-[#DBEAFE] cursor-pointer whitespace-nowrap"
                                                                 >
-                                                                    +{remaining}件
+                                                                    深掘り
                                                                 </button>
                                                             )}
                                                         </div>
@@ -876,10 +1207,14 @@ export function FisheyeNewsMap({
                                 const estLabelW = charCount * 15
                                 const showCountPill = w >= Math.max(170, estLabelW + 76) && h >= 32
                                 const availW = Math.max(24, w - (showCountPill ? 76 : 16))
-                                const maxByH = h * 0.44
+                                const maxByH = h * 0.48
                                 const maxByW = availW / (charCount * 1.05)
-                                const tabFs = clampNum(Math.round(Math.min(maxByH, maxByW) * 2) / 2, 11.5, 18)
-                                const pillFs = clampNum(Math.round((tabFs - 3.5) * 2) / 2, 10, 12.5)
+                                const tabFloor = Math.min(Math.max(11.5, minFontSize), Math.max(11, Math.floor(h * 0.54)))
+                                const tabCeil = Math.max(tabFloor, Math.min(Math.round(18 * Math.max(1, fontScale) * 2) / 2, Math.max(12, Math.floor(h * 0.56))))
+                                const tabFs = clampNum(Math.round(Math.min(maxByH, maxByW) * 2) / 2, tabFloor, tabCeil)
+                                const pillFloor = Math.min(Math.max(10, minFontSize), Math.max(10, Math.floor(h * 0.44)))
+                                const pillCeil = Math.max(pillFloor, Math.round(12.5 * Math.max(1, fontScale) * 2) / 2)
+                                const pillFs = clampNum(Math.round((tabFs - 3) * 2) / 2, pillFloor, pillCeil)
                                 return (
                                     <article
                                         key={g.id}
@@ -912,9 +1247,12 @@ export function FisheyeNewsMap({
                                 const label = displayGenreName(g.name, true)
                                 const isShortLabel = label.length <= 2
                                 const showVertCount = h >= 150 && w >= 54
+                                const tabFloor = Math.min(minFontSize, Math.max(11.5, Math.floor(w * 0.42)))
+                                const tabCeil = Math.max(tabFloor, Math.round(18 * Math.max(1, fontScale) * 2) / 2)
                                 const tabFs = isShortLabel
-                                    ? clampNum(Math.round(Math.min((w - 14) / (label.length * 1.05), 17.5) * 2) / 2, 13, 17.5)
-                                    : clampNum(Math.round(Math.min(w * 0.34, (h - (showVertCount ? 56 : 24)) / (label.length * 1.05)) * 2) / 2, 12.5, 17)
+                                    ? clampNum(Math.round(Math.min((w - 14) / (label.length * 1.05), tabCeil) * 2) / 2, Math.max(13, tabFloor), tabCeil)
+                                    : clampNum(Math.round(Math.min(w * 0.34, (h - (showVertCount ? 56 : 24)) / (label.length * 1.05), tabCeil) * 2) / 2, Math.max(12.5, tabFloor), tabCeil)
+                                const vertCountFs = clampNum(Math.round(minFontSize * 0.95), 10, 12.5)
                                 return (
                                     <article
                                         key={g.id}
@@ -932,7 +1270,7 @@ export function FisheyeNewsMap({
                                         </span>
                                         {showVertCount && (
                                             <span
-                                                style={{ fontSize: 10 }}
+                                                style={{ fontSize: vertCountFs }}
                                                 className="font-extrabold text-white bg-white/20 px-1.5 py-0.5 rounded-full border border-white/25 tnum shrink-0 leading-tight whitespace-nowrap"
                                             >
                                                 {g.articles.length}件
@@ -947,13 +1285,17 @@ export function FisheyeNewsMap({
                             const s = Math.sqrt(area)
                             const isXL = area > 115000 && w >= 340
                             const isBig = area > 68000
-                            const titleFs = isNarrow ? clampNum(s * 0.068, 9, 11.5) : clampNum(Math.round(s * 0.044 * 2) / 2, 10, 22)
+                            const titleFs = isNarrow
+                                ? scaleFont(s * 0.068, 9, 11.5, fontScale, minFontSize)
+                                : scaleFont(s * 0.044, 10, 22, fontScale, minFontSize)
                             const genreFs = isNarrow
-                                ? 11
-                                : clampNum(Math.round(Math.max(s * 0.036, w >= 260 ? 12.5 : 11.5) * 2) / 2, 11.5, 15.5)
-                            const sumFs = isNarrow ? 8.2 : clampNum(Math.round(s * 0.027 * 2) / 2, 9.2, 13.5)
-                            const subFs = clampNum(Math.round(s * 0.026 * 2) / 2, 9, 13)
-                            const metaFs = clampNum(Math.round(s * 0.023 * 2) / 2, 8, 11.5)
+                                ? scaleFont(11, 11, 12, fontScale, minFontSize)
+                                : scaleFont(Math.max(s * 0.036, w >= 260 ? 12.5 : 11.5), 11.5, 15.5, fontScale, minFontSize)
+                            const sumFs = isNarrow
+                                ? scaleFont(8.2, 8.2, 9.5, fontScale, minFontSize)
+                                : scaleFont(s * 0.027, 9.2, 13.5, fontScale, minFontSize)
+                            const subFs = scaleFont(s * 0.026, 9, 13, fontScale, minFontSize)
+                            const metaFs = scaleFont(s * 0.023, 8, 11.5, fontScale, minFontSize)
                             const barPadCls = isXL ? 'px-3.5 py-1.5' : isBig ? 'px-3 py-1' : isNarrow ? 'px-1.5 py-1' : 'px-2.5 py-1'
                             const bodyPadCls = isXL ? 'px-3.5 py-2.5' : isBig ? 'px-3 py-2' : isNarrow ? 'p-1.5' : 'px-2.5 py-1.5'
                             const padX = isXL ? 28 : isBig ? 24 : isNarrow ? 12 : 20
@@ -983,7 +1325,7 @@ export function FisheyeNewsMap({
                             const afterLead = h - (barH + bodyPadY + footH + leadBlockH + 6)
                             const nut = sumNutrients(hero.article)
                             const hasNutri = nut.fact > 0 || nut.context > 0 || nut.perspective > 0
-                            const showNutriFooter = !isZoomed && hasNutri && w >= 196
+                            const showNutriFooter = !isZoomed && hasNutri && w >= Math.round(196 * Math.max(1, fontScale))
                             const heroSrcLabel = cleanSourceName(hero.article)
                             let remainingH = afterLead
 
@@ -998,8 +1340,12 @@ export function FisheyeNewsMap({
                             }
                             const extraArticles: ExtraArticleBlock[] = []
                             if (!isZoomed && w >= 260) {
-                                const exTitleFs = clampNum(Math.round(titleFs * 0.76 * 2) / 2, 11.5, 16)
-                                const exSumFs = clampNum(Math.round(sumFs * 0.9 * 2) / 2, 9.8, 12.2)
+                                const exTitleFloor = Math.max(11.5, minFontSize)
+                                const exTitleCeil = Math.max(exTitleFloor, Math.round(16 * Math.max(1, fontScale) * 2) / 2)
+                                const exTitleFs = clampNum(Math.round(titleFs * 0.76 * 2) / 2, exTitleFloor, exTitleCeil)
+                                const exSumFloor = Math.max(9.8, minFontSize)
+                                const exSumCeil = Math.max(exSumFloor, Math.round(12.2 * Math.max(1, fontScale) * 2) / 2)
+                                const exSumFs = clampNum(Math.round(sumFs * 0.9 * 2) / 2, exSumFloor, exSumCeil)
                                 const exSumLineH = exSumFs * 1.44
                                 for (let idx = 1; idx <= 2 && idx < g.articles.length; idx++) {
                                     const item = g.articles[idx]
@@ -1032,7 +1378,7 @@ export function FisheyeNewsMap({
                             // 残りの空き高さに 1 行サブ見出しを上限なしで詰める
                             const subStartIdx = 1 + extraArticles.length
                             const subRowH = subFs * 1.45 + 4
-                            const subDotSize = clampNum(Math.round(subFs * 0.52 * 2) / 2, 5.5, 7)
+                            const subDotSize = clampNum(Math.round(subFs * 0.50 * 2) / 2, 5.5, 8)
                             const fitSubCount = w >= 80 && g.articles.length > subStartIdx
                                 ? Math.min(g.articles.length - subStartIdx, Math.max(0, Math.floor((remainingH - 12) / subRowH)))
                                 : 0
@@ -1052,7 +1398,7 @@ export function FisheyeNewsMap({
                                         </span>
                                         {showPill && (
                                             <span
-                                                style={{ fontSize: Math.max(9.5, metaFs) }}
+                                                style={{ fontSize: Math.max(9.5, minFontSize, metaFs) }}
                                                 className="font-extrabold px-1.5 py-0.5 rounded-full shrink-0 whitespace-nowrap leading-tight bg-white/20 text-white border border-white/25"
                                             >
                                                 {g.shareLabel}
@@ -1186,7 +1532,10 @@ export function FisheyeNewsMap({
                         </span>
                         <button
                             type="button"
-                            onClick={() => animateTo(focusIdRef.current, targetDepthRef.current + 0.2)}
+                            onClick={() => {
+                                const next = handleDepthTransition(targetDepthRef.current + 0.22, focusIdRef.current, null)
+                                animateTo(focusIdRef.current, next)
+                            }}
                             className="w-6 h-5.5 rounded-md border border-border bg-secondary text-foreground text-xs font-extrabold flex items-center justify-center hover:bg-accent hover:border-primary/40 hover:text-accent-foreground cursor-pointer"
                             title="Zoom In"
                         >
@@ -1198,7 +1547,10 @@ export function FisheyeNewsMap({
                                 min={0}
                                 max={100}
                                 value={Math.round(depth * 100)}
-                                onChange={(e) => setDepthImmediate(focusIdRef.current, Number(e.target.value) / 100)}
+                                onChange={(e) => {
+                                    const next = handleDepthTransition(Number(e.target.value) / 100, focusIdRef.current, null)
+                                    setDepthImmediate(focusIdRef.current, next)
+                                }}
                                 aria-label="注目ジャンルの拡大深度"
                                 className="filter-slider -rotate-90 appearance-none h-1.5 rounded-full cursor-pointer"
                                 style={{
@@ -1209,7 +1561,10 @@ export function FisheyeNewsMap({
                         </div>
                         <button
                             type="button"
-                            onClick={() => animateTo(focusIdRef.current, targetDepthRef.current - 0.2)}
+                            onClick={() => {
+                                const next = handleDepthTransition(targetDepthRef.current - 0.22, focusIdRef.current, null)
+                                animateTo(focusIdRef.current, next)
+                            }}
                             className="w-6 h-5.5 rounded-md border border-border bg-secondary text-foreground text-xs font-extrabold flex items-center justify-center hover:bg-accent hover:border-primary/40 hover:text-accent-foreground cursor-pointer"
                             title="Zoom Out"
                         >

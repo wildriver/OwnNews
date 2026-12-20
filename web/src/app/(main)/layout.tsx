@@ -23,10 +23,10 @@ export default async function MainLayout({
     }
 
     return (
-        <div className="flex h-screen overflow-hidden bg-background text-foreground">
+        <div className="fixed inset-0 flex overflow-hidden bg-background text-foreground">
             <CloudSync />
             <AppSidebar userEmail={user.email ?? ''} />
-            <main className="flex-1 overflow-y-auto w-full pb-[calc(4rem+env(safe-area-inset-bottom))] md:pb-0">
+            <main className="flex-1 min-h-0 overflow-y-auto w-full pb-[calc(4rem+env(safe-area-inset-bottom))] md:pb-[env(safe-area-inset-bottom)]">
                 {children}
             </main>
             <MobileNav />

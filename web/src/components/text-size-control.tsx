@@ -1,38 +1,30 @@
 'use client'
 
-// 表示サイズ（読みテキスト）の切替コントロール。
-// 値は localStorage に保存し、<html data-textsize> を切り替えて
-// globals.css の --fs-* 変数を上書きする。レイアウト幅は変えないので
-// モバイルでも横スクロールしない。
+// 表示サイズ（読みテキスト）のクイック切替コントロール。
+// 内部状態は useFontPrefs()（設定画面のデフォルト／最低文字サイズ）と共有する。
 
-import { useState, useEffect } from 'react'
+import {
+    useFontPrefs,
+    saveFontPrefs,
+    legacyTextSizeLabel,
+} from '@/lib/client/font-prefs'
 
 export type TextSize = 'normal' | 'large' | 'xlarge'
-const STORAGE_KEY = 'ownnews_textsize'
-const SIZES: { id: TextSize; label: string; a: string }[] = [
-    { id: 'normal', label: '標準', a: 'text-[12px]' },
-    { id: 'large', label: '大', a: 'text-[16px]' },
-    { id: 'xlarge', label: '特大', a: 'text-[21px]' },
+
+const SIZES: { id: TextSize; label: string; a: string; baseSize: number; minSize: number }[] = [
+    { id: 'normal', label: '標準', a: 'text-[12px]', baseSize: 14, minSize: 11 },
+    { id: 'large', label: '大', a: 'text-[16px]', baseSize: 17, minSize: 13 },
+    { id: 'xlarge', label: '特大', a: 'text-[21px]', baseSize: 21, minSize: 15 },
 ]
 
 export function applyTextSize(size: TextSize) {
-    document.documentElement.dataset.textsize = size
+    const preset = SIZES.find(s => s.id === size) || SIZES[0]
+    saveFontPrefs({ baseSize: preset.baseSize, minSize: preset.minSize })
 }
 
 export function TextSizeControl({ className = '' }: { className?: string }) {
-    const [size, setSize] = useState<TextSize>('normal')
-
-    useEffect(() => {
-        const stored = (localStorage.getItem(STORAGE_KEY) as TextSize | null) || 'normal'
-        setSize(stored)
-        applyTextSize(stored)
-    }, [])
-
-    const choose = (s: TextSize) => {
-        setSize(s)
-        localStorage.setItem(STORAGE_KEY, s)
-        applyTextSize(s)
-    }
+    const { baseSize, setFontPrefs } = useFontPrefs()
+    const active: TextSize = legacyTextSizeLabel(baseSize)
 
     return (
         <div
@@ -42,13 +34,13 @@ export function TextSizeControl({ className = '' }: { className?: string }) {
             role="group"
             aria-label="文字サイズ"
         >
-            {SIZES.map(({ id, label, a }) => (
+            {SIZES.map(({ id, label, a, baseSize: nextBase, minSize: nextMin }) => (
                 <button
                     key={id}
-                    onClick={() => choose(id)}
-                    aria-pressed={size === id}
-                    title={`文字サイズ: ${label}`}
-                    className={`flex items-center justify-center h-7 min-w-8 px-1.5 rounded-md font-bold leading-none transition-colors ${a} ${size === id
+                    onClick={() => setFontPrefs({ baseSize: nextBase, minSize: nextMin })}
+                    aria-pressed={active === id}
+                    title={`文字サイズ: ${label}（${nextBase}px / 最低${nextMin}px）`}
+                    className={`flex items-center justify-center h-7 min-w-8 px-1.5 rounded-md font-bold leading-none transition-colors ${a} ${active === id
                         ? 'bg-accent text-accent-foreground'
                         : 'text-muted-foreground hover:text-foreground'
                         }`}

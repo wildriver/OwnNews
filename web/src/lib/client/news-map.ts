@@ -7,7 +7,7 @@ import { BUBBLE_THRESHOLD, GROUPING_THRESHOLD, decodeEmb, cosine } from './engin
 
 export type MapGenreKind = 'in' | 'out' | 'seren'
 export type MapArticleTier = 'lead' | 'sub' | 'rel'
-export type MapRelTag = '他紙' | '背景' | '別視点' | '続報' | '関連'
+export type MapRelTag = '他紙' | '背景' | '別視点' | '続報' | '波及' | '関連'
 
 export interface MapArticleItem {
     article: PackArticle
@@ -18,6 +18,10 @@ export interface MapArticleItem {
     simToLead: number
     social: number
     weight: number
+    sourceGenre?: string
+    sourceColor?: string
+    isCrossGenre?: boolean
+    affinityPct?: number
 }
 
 export interface MapGenreNode {
@@ -51,16 +55,50 @@ export type InnerCardRect<T> = T & {
     rh: number
 }
 
+export const DIVE_DEPTH_THRESHOLD = 0.62
+export const MAX_L2_CARDS = 12
 const MAX_ARTICLES_PER_GENRE = 48
-const MAX_SUB_TOPICS = 3
+const MAX_SUB_TOPICS = 11
 const MIN_GENRE_WEIGHT = 5.5
 const MAX_GENRE_WEIGHT = 26
 const SERENDIPITY_ID = '__serendipity__'
 const COMFORT_MAX_CARD_AREA = 48000
 
-function primaryCat(a: PackArticle): string {
+export function primaryCat(a: PackArticle): string {
     const cats = (a.category || '').split(',').map(c => c.trim()).filter(Boolean)
     return cats.find(c => c !== 'その他') || cats[0] || 'その他'
+}
+
+function stripTrailingSource(title: string): string {
+    return (title || '').replace(/\s*[（(][^）()]{1,28}[）)]\s*$/, '').trim()
+}
+
+function normalizeTitleKey(title: string): string {
+    return stripTrailingSource(title)
+        .replace(/[\s\p{P}\p{S}]+/gu, '')
+        .toLowerCase()
+        .slice(0, 24)
+}
+
+function extractBigrams(text: string): Set<string> {
+    const cleaned = (text || '').replace(/[^\p{sc=Han}\p{sc=Katakana}A-Za-z0-9]/gu, ' ')
+    const set = new Set<string>()
+    for (const tok of cleaned.split(/\s+/)) {
+        if (tok.length < 2) continue
+        const low = tok.toLowerCase()
+        if (low.length <= 4) set.add(low)
+        for (let i = 0; i < low.length - 1; i++) {
+            set.add(low.slice(i, i + 2))
+        }
+    }
+    return set
+}
+
+function jaccardSet(a: Set<string>, b: Set<string>): number {
+    if (a.size === 0 || b.size === 0) return 0
+    let inter = 0
+    for (const x of a) if (b.has(x)) inter++
+    return inter / (a.size + b.size - inter)
 }
 
 function socialScore(a: PackArticle): number {
@@ -105,7 +143,7 @@ export const GENRE_COLOR_MAP: Record<string, string> = {
 const SERENDIPITY_COLOR = '#4F46E5'
 const FALLBACK_PALETTE = ['#0E9F6E', '#2563EB', '#D97706', '#9333EA', '#0891B2', '#DC2626', '#558B2F', '#DB2777']
 
-function genreColorForCategory(category: string, kind: MapGenreKind): string {
+export function genreColorForCategory(category: string, kind: MapGenreKind = 'out'): string {
     if (kind === 'seren') return SERENDIPITY_COLOR
     const mapped = GENRE_COLOR_MAP[category]
     if (mapped) return mapped
@@ -284,7 +322,7 @@ export function buildNewsMapGenres(
         const sameTopicCount = restScored.filter(x => x.simToLead >= GROUPING_THRESHOLD).length
         const papers = 1 + sameTopicCount
 
-        // サブ主要トピック（代表記事と別話題の上位3件）
+        // サブ主要トピック（代表記事・既出サブと別話題の上位 MAX_SUB_TOPICS 件を貪欲抽出）
         const distinctPool = restScored
             .filter(x => x.simToLead < GROUPING_THRESHOLD)
             .sort((x, y) => {
@@ -292,7 +330,20 @@ export function buildNewsMapGenres(
                 const sy = (userVector ? y.userSim * 1.1 : 0) + Math.log1p(y.soc) * 0.14 + y.rec * 0.25
                 return sy - sx
             })
-        const subs = distinctPool.slice(0, MAX_SUB_TOPICS)
+        const subs: typeof restScored = []
+        const usedSubTitles = new Set<string>([normalizeTitleKey(d.lead.title)])
+        for (const cand of distinctPool) {
+            if (subs.length >= MAX_SUB_TOPICS) break
+            const tKey = normalizeTitleKey(cand.a.title)
+            if (tKey && usedSubTitles.has(tKey)) continue
+            const ce = getEmb(cand.a)
+            if (ce && subs.some(prev => {
+                const pe = getEmb(prev.a)
+                return pe ? cosine(ce, pe) >= GROUPING_THRESHOLD : false
+            })) continue
+            subs.push(cand)
+            if (tKey) usedSubTitles.add(tKey)
+        }
         const subIdSet = new Set(subs.map(x => x.a.id))
 
         // 残りは lead との類似度順（埋め込み無ければ注目＋新着順）
@@ -473,11 +524,13 @@ export function buildSquarifyTree(genres: MapGenreNode[], w: number, h: number):
 export function computeAdaptiveMaxShare(
     articleCount: number,
     viewportW: number,
-    viewportH: number
+    viewportH: number,
+    fontScale = 1
 ): number {
     if (viewportW <= 0 || viewportH <= 0) return 0.78
     const vpArea = viewportW * viewportH
-    const desiredZoneArea = Math.max(1, articleCount) * COMFORT_MAX_CARD_AREA + 36 * Math.sqrt(vpArea)
+    const areaScale = clamp(Math.pow(Math.max(0.85, fontScale), 1.35), 0.85, 2.0)
+    const desiredZoneArea = Math.max(1, articleCount) * (COMFORT_MAX_CARD_AREA * areaScale) + 36 * Math.sqrt(vpArea)
     return clamp(desiredZoneArea / vpArea, 0.36, 0.80)
 }
 
@@ -663,21 +716,207 @@ export function computeInnerTreemap<T extends { weight: number }>(
 
 /**
  * フォーカスジャンルの実効描画領域に応じて表示カード数を 1 枚ずつ段階的に決定する。
- * 閾値ジャンプではなく、面積が広がるにつれて自然に増殖する。
+ * 2階層目（ジャンル紙面）では読みやすさを保つため MAX_L2_CARDS 枚を上限とする。
  */
 export function computeFocusCardCount(
     zoneW: number,
     zoneH: number,
     depth: number,
-    maxCount: number
+    maxCount: number,
+    fontScale = 1
 ): number {
-    if (maxCount <= 1 || depth <= 0.04) return Math.min(1, maxCount)
+    const cappedMax = Math.min(MAX_L2_CARDS, maxCount)
+    if (cappedMax <= 1 || depth <= 0.04) return Math.min(1, cappedMax)
+    const areaScale = clamp(Math.pow(Math.max(0.85, fontScale), 1.35), 0.85, 2.0)
+    const headerReserve = Math.round(42 * Math.max(1, fontScale))
     const iw = Math.max(48, zoneW - 12)
-    const ih = Math.max(48, zoneH - 42)
+    const ih = Math.max(48, zoneH - headerReserve)
     const innerArea = iw * ih
     const d = clamp((depth - 0.04) / 0.96, 0, 1)
-    const sizeTarget = clamp(24000 + (innerArea / 1200000) * 14000, 24000, 38000)
-    const targetArea = sizeTarget + (1 - d) * 8000
+    const sizeTarget = clamp((24000 + (innerArea / 1200000) * 14000) * areaScale, 24000 * areaScale, 38000 * areaScale)
+    const targetArea = sizeTarget + (1 - d) * (8000 * areaScale)
     const areaFit = Math.max(1, Math.round(innerArea / targetArea))
-    return Math.max(1, Math.min(maxCount, areaFit))
+    return Math.max(1, Math.min(cappedMax, areaFit))
+}
+
+/**
+ * 3階層目（バブル深掘り）の表示カード数を決定する。
+ * ズームを深めるほど枚数を絞り（8→6）、1枚あたりを大きく読みやすくする。
+ */
+export function computeDiveCardCount(
+    zoneW: number,
+    zoneH: number,
+    depth: number,
+    maxCount: number,
+    fontScale = 1
+): number {
+    if (maxCount <= 1) return Math.max(1, maxCount)
+    const diveProgress = clamp((depth - DIVE_DEPTH_THRESHOLD) / (1 - DIVE_DEPTH_THRESHOLD), 0, 1)
+    const areaScale = clamp(Math.pow(Math.max(0.85, fontScale), 1.35), 0.85, 2.0)
+    const headerReserve = Math.round(44 * Math.max(1, fontScale))
+    const iw = Math.max(48, zoneW - 12)
+    const ih = Math.max(48, zoneH - headerReserve)
+    const innerArea = iw * ih
+    const targetArea = (54000 + diveProgress * 28000) * areaScale
+    const maxCap = Math.min(maxCount, diveProgress >= 0.65 ? 6 : 8)
+    const minCards = Math.min(maxCap, innerArea >= 140000 ? 4 : 3)
+    const rawCount = Math.round(innerArea / targetArea)
+    return Math.max(minCards, Math.min(maxCap, rawCount))
+}
+
+/**
+ * 3階層目（バブルに飛び込む）用：選択したアンカー記事を中心に、
+ * ジャンル横断（オプションA）で関連・波及・背景・別視点の記事を選出する。
+ */
+export function buildTopicDiveItems(
+    anchor: PackArticle,
+    allArticles: PackArticle[],
+    userVector: number[] | null,
+    seenIds: Set<string>,
+    dismissedIds: Set<string>,
+    maxItems: number,
+    depth: number
+): MapArticleItem[] {
+    const anchorCat = primaryCat(anchor)
+    const anchorColor = genreColorForCategory(anchorCat, 'out')
+    const anchorEmb = anchor.emb ? decodeEmb(anchor.emb) : null
+    const anchorKw = new Set((anchor.category_minor || []).map(k => k.toLowerCase()))
+    const anchorBg = extractBigrams(`${stripTrailingSource(anchor.title)} ${(anchor.category_minor || []).join(' ')}`)
+    const anchorTitleKey = normalizeTitleKey(anchor.title)
+
+    const unreadPool = allArticles.filter(b => b.id !== anchor.id && !dismissedIds.has(b.id) && !seenIds.has(b.id))
+    const needed = Math.max(0, maxItems - 1)
+    const pool = unreadPool.length >= needed
+        ? unreadPool
+        : allArticles.filter(b => b.id !== anchor.id && !dismissedIds.has(b.id))
+
+    interface ScoredCand {
+        a: PackArticle
+        cat: string
+        isCrossGenre: boolean
+        hasEmb: boolean
+        embSim: number
+        affinity: number
+        titleKey: string
+        userSim: number
+        soc: number
+    }
+
+    const scored: ScoredCand[] = pool.map(b => {
+        const cat = primaryCat(b)
+        const isCrossGenre = cat !== anchorCat
+        const candEmb = b.emb ? decodeEmb(b.emb) : null
+        const hasEmb = !!(anchorEmb && candEmb)
+        const embSim = hasEmb ? Math.max(0, cosine(anchorEmb!, candEmb!)) : 0
+        const candKw = new Set((b.category_minor || []).map(k => k.toLowerCase()))
+        const kwSim = jaccardSet(anchorKw, candKw)
+        const candBg = extractBigrams(`${stripTrailingSource(b.title)} ${(b.category_minor || []).join(' ')}`)
+        const bgSim = jaccardSet(anchorBg, candBg)
+        const sameMed = anchor.category_medium && anchor.category_medium !== 'その他' && anchor.category_medium === b.category_medium ? 1 : 0
+        const affinity = hasEmb
+            ? embSim * 0.78 + kwSim * 0.14 + bgSim * 0.08
+            : kwSim * 0.50 + bgSim * 0.42 + sameMed * 0.08
+        const userSim = userVector && candEmb ? Math.max(0, cosine(userVector, candEmb)) : 0
+        return {
+            a: b,
+            cat,
+            isCrossGenre,
+            hasEmb,
+            embSim,
+            affinity,
+            titleKey: normalizeTitleKey(b.title),
+            userSim,
+            soc: socialScore(b),
+        }
+    })
+
+    scored.sort((x, y) => y.affinity - x.affinity)
+
+    const picked: { cand: ScoredCand; tag: MapRelTag }[] = []
+    const usedIds = new Set<string>([anchor.id])
+    const usedTitleKeys = new Set<string>(anchorTitleKey ? [anchorTitleKey] : [])
+    const tryPick = (cand: ScoredCand, tag: MapRelTag): boolean => {
+        if (picked.length >= needed) return false
+        if (usedIds.has(cand.a.id)) return false
+        if (cand.titleKey && usedTitleKeys.has(cand.titleKey)) return false
+        usedIds.add(cand.a.id)
+        if (cand.titleKey) usedTitleKeys.add(cand.titleKey)
+        picked.push({ cand, tag })
+        return true
+    }
+
+    const sameTopicCount = scored.filter(c => c.hasEmb && c.embSim >= GROUPING_THRESHOLD).length
+    const crossThreshold = (c: ScoredCand) => (c.hasEmb ? c.embSim >= 0.52 : c.affinity >= 0.14)
+
+    // 1. 最も関連度の高い記事を最大2件
+    let topAdded = 0
+    for (const c of scored) {
+        if (topAdded >= 2 || picked.length >= needed) break
+        const tag: MapRelTag = c.isCrossGenre && crossThreshold(c)
+            ? '波及'
+            : classifyRelTag(c.a, c.embSim)
+        if (tryPick(c, tag)) topAdded++
+    }
+
+    // 2. 他ジャンルからの波及記事を最大2件
+    let crossAdded = 0
+    for (const c of scored) {
+        if (crossAdded >= 2 || picked.length >= needed) break
+        if (!c.isCrossGenre || !crossThreshold(c)) continue
+        if (tryPick(c, '波及')) crossAdded++
+    }
+
+    // 3. 上位25件の関連候補から「背景」「別視点」を各最大1件
+    const top25 = scored.slice(0, 25)
+    const ctxCand = top25.find(c => (c.a.context_score ?? 0) >= 65 && !usedIds.has(c.a.id) && (!c.titleKey || !usedTitleKeys.has(c.titleKey)))
+    if (ctxCand) tryPick(ctxCand, '背景')
+    const perspCand = top25.find(c => (c.a.perspective_score ?? 0) >= 65 && !usedIds.has(c.a.id) && (!c.titleKey || !usedTitleKeys.has(c.titleKey)))
+    if (perspCand) tryPick(perspCand, '別視点')
+
+    // 4. 残枠を関連度降順で埋める（関連度が極端に低い場合は同ジャンルを少し優先）
+    const fillCandidates = scored
+        .slice()
+        .sort((x, y) => {
+            const sx = x.affinity + (!x.isCrossGenre && x.affinity < 0.08 ? 0.03 : 0)
+            const sy = y.affinity + (!y.isCrossGenre && y.affinity < 0.08 ? 0.03 : 0)
+            return sy - sx
+        })
+    for (const c of fillCandidates) {
+        if (picked.length >= needed) break
+        const tag: MapRelTag = c.isCrossGenre && crossThreshold(c)
+            ? '波及'
+            : classifyRelTag(c.a, c.embSim)
+        tryPick(c, tag)
+    }
+
+    const anchorItem: MapArticleItem = {
+        article: anchor,
+        tier: 'lead',
+        matchPct: userVector && anchorEmb ? Math.round(clamp(cosine(userVector, anchorEmb), 0, 1) * 100) : Math.min(99, Math.round(50 + Math.log1p(socialScore(anchor)) * 12)),
+        papers: 1 + sameTopicCount,
+        simToLead: 1,
+        social: socialScore(anchor),
+        weight: depth >= 0.88 ? 2.8 : 2.35,
+        sourceGenre: anchorCat,
+        sourceColor: anchorColor,
+        isCrossGenre: false,
+        affinityPct: 100,
+    }
+
+    const relItems: MapArticleItem[] = picked.map(({ cand, tag }, idx) => ({
+        article: cand.a,
+        tier: 'rel',
+        matchPct: Math.round(clamp(cand.userSim, 0, 1) * 100),
+        papers: 1,
+        tag,
+        simToLead: cand.hasEmb ? cand.embSim : clamp(cand.affinity * 1.45, 0, 0.95),
+        social: cand.soc,
+        weight: idx < 2 ? 1.2 : 1.0,
+        sourceGenre: cand.cat,
+        sourceColor: genreColorForCategory(cand.cat, 'out'),
+        isCrossGenre: cand.isCrossGenre,
+        affinityPct: Math.round(clamp(cand.hasEmb ? cand.embSim : Math.min(0.95, cand.affinity * 1.45), 0, 1) * 100),
+    }))
+
+    return [anchorItem, ...relItems]
 }

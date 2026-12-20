@@ -10,7 +10,7 @@ import { useState, useEffect, useRef } from 'react'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import {
-    Download, Upload, ShieldCheck, SlidersHorizontal, Brain, RefreshCw, Cloud, LogOut, Bell, LayoutPanelLeft,
+    Download, Upload, ShieldCheck, SlidersHorizontal, Brain, RefreshCw, Cloud, LogOut, Bell, LayoutPanelLeft, Type, RotateCcw,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import {
@@ -21,6 +21,16 @@ import { getUserEmail, pushSettings, pushVector, deleteRemoteVector, SYNCED_EVEN
 import { getSubscriptionState, subscribePush, unsubscribePush } from '@/lib/client/push'
 import { detectNativePlatform, NativePlatform } from '@/lib/client/native-bridge'
 import { useLayoutPrefs, LayoutMode, PrimarySide } from '@/lib/client/layout-prefs'
+import {
+    useFontPrefs,
+    FONT_PRESETS,
+    BASE_FONT_MIN,
+    BASE_FONT_MAX,
+    MIN_FONT_MIN,
+    MIN_FONT_MAX,
+    DEFAULT_BASE_FONT_SIZE,
+    DEFAULT_MIN_FONT_SIZE,
+} from '@/lib/client/font-prefs'
 import { LocalFilterSlider } from '@/components/local-filter-slider'
 import { makeFilterChangeLogger } from '@/lib/client/events'
 import { RSS_CATEGORIES, loadExcluded, saveExcluded } from '@/components/category-filter-bar'
@@ -41,6 +51,14 @@ export default function SettingsPage() {
     const [nativePlatform, setNativePlatform] = useState<NativePlatform>('web')
     const isNativeApp = nativePlatform !== 'web'
     const { layoutMode, setLayoutMode, primarySide, setPrimarySide } = useLayoutPrefs()
+    const {
+        baseSize,
+        minSize,
+        setBaseSize,
+        setMinSize,
+        setFontPrefs,
+        resetFontPrefs,
+    } = useFontPrefs()
 
     const reload = async () => {
         const [ints, arts, vec, str, syncMs] = await Promise.all([
@@ -400,6 +418,195 @@ export default function SettingsPage() {
                             <p className="text-[11px] text-muted-foreground/80 mt-1.5">
                                 2画面分割中は、画面上部の ⇄ ボタンでいつでも左右を入れ替えられます。
                             </p>
+                        </div>
+                    </CardContent>
+                </Card>
+
+                {/* 2.6 文字サイズ設定 */}
+                <Card id="font-size" className="border-border bg-card">
+                    <CardHeader className="pb-3">
+                        <CardTitle className="text-[15px] flex items-center gap-2">
+                            <Type className="w-4 h-4 text-primary" />
+                            文字サイズ設定
+                        </CardTitle>
+                        <CardDescription className="text-[12px]">
+                            通常フィード・2画面分割・3Dニュース地図・記事詳細の文字サイズをまとめて調整できます（この端末に保存）。
+                        </CardDescription>
+                    </CardHeader>
+                    <CardContent className="space-y-5">
+                        <div>
+                            <div className="text-[11px] text-muted-foreground mb-1.5">プリセット</div>
+                            <div className="inline-flex flex-wrap gap-1 rounded-lg border border-border bg-secondary/60 p-1">
+                                {FONT_PRESETS.map(p => {
+                                    const active = baseSize === p.baseSize && minSize === p.minSize
+                                    return (
+                                        <button
+                                            key={p.id}
+                                            type="button"
+                                            onClick={() => setFontPrefs({ baseSize: p.baseSize, minSize: p.minSize })}
+                                            aria-pressed={active}
+                                            className={`h-8 px-3 rounded-md text-[12px] font-medium transition-colors cursor-pointer whitespace-nowrap ${active
+                                                ? 'bg-primary text-primary-foreground shadow-sm'
+                                                : 'text-muted-foreground hover:text-foreground hover:bg-card'}`}
+                                        >
+                                            {p.label}
+                                        </button>
+                                    )
+                                })}
+                            </div>
+                        </div>
+
+                        <div className="space-y-4">
+                            <div className="space-y-1.5">
+                                <div className="flex items-center justify-between gap-2">
+                                    <label htmlFor="font-base-slider" className="text-[12px] font-medium text-foreground">
+                                        デフォルト文字サイズ（基準）
+                                    </label>
+                                    <span className="text-[13px] font-bold text-primary tnum">{baseSize}px</span>
+                                </div>
+                                <div className="flex items-center gap-2">
+                                    <Button
+                                        type="button"
+                                        variant="outline"
+                                        size="icon"
+                                        className="h-7 w-7 shrink-0 border-border"
+                                        onClick={() => setBaseSize(baseSize - 1)}
+                                        disabled={baseSize <= BASE_FONT_MIN}
+                                        aria-label="デフォルト文字サイズを小さくする"
+                                    >
+                                        -
+                                    </Button>
+                                    <input
+                                        id="font-base-slider"
+                                        type="range"
+                                        min={BASE_FONT_MIN}
+                                        max={BASE_FONT_MAX}
+                                        step={1}
+                                        value={baseSize}
+                                        onChange={e => setBaseSize(Number(e.target.value))}
+                                        className="filter-slider flex-1 h-1.5 rounded-full bg-secondary appearance-none cursor-pointer"
+                                    />
+                                    <Button
+                                        type="button"
+                                        variant="outline"
+                                        size="icon"
+                                        className="h-7 w-7 shrink-0 border-border"
+                                        onClick={() => setBaseSize(baseSize + 1)}
+                                        disabled={baseSize >= BASE_FONT_MAX}
+                                        aria-label="デフォルト文字サイズを大きくする"
+                                    >
+                                        +
+                                    </Button>
+                                </div>
+                                <p className="text-[11px] text-muted-foreground">
+                                    本文・見出し・3D地図全体の基準サイズです。大きくすると3D地図のカード面積も自動でゆとりのある設計になります。
+                                </p>
+                            </div>
+
+                            <div className="space-y-1.5">
+                                <div className="flex items-center justify-between gap-2">
+                                    <label htmlFor="font-min-slider" className="text-[12px] font-medium text-foreground">
+                                        最低文字サイズ（下限）
+                                    </label>
+                                    <span className="text-[13px] font-bold text-primary tnum">{minSize}px</span>
+                                </div>
+                                <div className="flex items-center gap-2">
+                                    <Button
+                                        type="button"
+                                        variant="outline"
+                                        size="icon"
+                                        className="h-7 w-7 shrink-0 border-border"
+                                        onClick={() => setMinSize(minSize - 1)}
+                                        disabled={minSize <= MIN_FONT_MIN}
+                                        aria-label="最低文字サイズを小さくする"
+                                    >
+                                        -
+                                    </Button>
+                                    <input
+                                        id="font-min-slider"
+                                        type="range"
+                                        min={MIN_FONT_MIN}
+                                        max={MIN_FONT_MAX}
+                                        step={1}
+                                        value={minSize}
+                                        onChange={e => setMinSize(Number(e.target.value))}
+                                        className="filter-slider flex-1 h-1.5 rounded-full bg-secondary appearance-none cursor-pointer"
+                                    />
+                                    <Button
+                                        type="button"
+                                        variant="outline"
+                                        size="icon"
+                                        className="h-7 w-7 shrink-0 border-border"
+                                        onClick={() => setMinSize(minSize + 1)}
+                                        disabled={minSize >= MIN_FONT_MAX}
+                                        aria-label="最低文字サイズを大きくする"
+                                    >
+                                        +
+                                    </Button>
+                                </div>
+                                <p className="text-[11px] text-muted-foreground">
+                                    フィードのメタ情報や3Dニュース地図の狭いタイルでも、このサイズより小さく表示しません。
+                                </p>
+                            </div>
+                        </div>
+
+                        {/* ライブプレビュー */}
+                        <div className="rounded-lg border border-border overflow-hidden bg-white">
+                            <div className="bg-[#0284C7] text-white px-3 py-1.5 flex items-center justify-between gap-2">
+                                <span
+                                    className="font-black leading-tight"
+                                    style={{ fontSize: Math.max(minSize, Math.round(baseSize * 1.0)) }}
+                                >
+                                    IT
+                                </span>
+                                <span
+                                    className="font-extrabold bg-white/20 border border-white/25 rounded-full px-2 py-0.5 leading-tight"
+                                    style={{ fontSize: Math.max(minSize, Math.round(baseSize * 0.85)) }}
+                                >
+                                    プレビュー
+                                </span>
+                            </div>
+                            <div className="p-3 space-y-2">
+                                <div
+                                    className="font-bold text-[#141715] leading-snug"
+                                    style={{ fontSize: Math.max(minSize, Math.round(baseSize * 1.12)) }}
+                                >
+                                    サンプル見出し：読みやすい文字サイズをその場で確認
+                                </div>
+                                <p
+                                    className="text-[#525A55] leading-relaxed"
+                                    style={{ fontSize: Math.max(minSize, baseSize) }}
+                                >
+                                    記事の要約や本文スニペットはこの大きさで表示されます。変更は即座にすべての画面に反映されます。
+                                </p>
+                                <div
+                                    className="flex items-center gap-1.5 font-bold text-[#333D38] leading-snug"
+                                    style={{ fontSize: Math.max(minSize, Math.round(baseSize * 0.94)) }}
+                                >
+                                    <span className="w-1.5 h-1.5 rounded-full bg-[#262E2A] shrink-0" aria-hidden="true" />
+                                    <span className="truncate">箇条書きのサブ見出しサンプル</span>
+                                </div>
+                                <div
+                                    className="pt-1.5 border-t border-black/[0.06] text-[#66706B] tnum"
+                                    style={{ fontSize: Math.max(minSize, Math.round(baseSize * 0.85)) }}
+                                >
+                                    事実 80 · 背景 60 · 視点 40 · 12:00
+                                </div>
+                            </div>
+                        </div>
+
+                        <div className="flex justify-end">
+                            <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                onClick={resetFontPrefs}
+                                disabled={baseSize === DEFAULT_BASE_FONT_SIZE && minSize === DEFAULT_MIN_FONT_SIZE}
+                                className="border-border"
+                            >
+                                <RotateCcw className="w-3.5 h-3.5 mr-1.5" />
+                                標準に戻す（{DEFAULT_BASE_FONT_SIZE}px / {DEFAULT_MIN_FONT_SIZE}px）
+                            </Button>
                         </div>
                     </CardContent>
                 </Card>

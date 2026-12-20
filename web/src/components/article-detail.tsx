@@ -293,7 +293,10 @@ export function ArticleDetail({
                             )}
                         </div>
 
-                        <h1 className={isEmbedded ? 'text-xl font-bold leading-snug text-foreground' : 'text-2xl md:text-3xl font-bold leading-tight text-foreground'}>
+                        <h1
+                            className={isEmbedded ? 'font-bold leading-snug text-foreground' : 'font-bold leading-tight text-foreground'}
+                            style={{ fontSize: isEmbedded ? 'calc(var(--fs-title-lg) + 2px)' : 'max(24px, calc(var(--fs-title-lg) + 6px))' }}
+                        >
                             {article.title}
                         </h1>
 
@@ -331,10 +334,13 @@ export function ArticleDetail({
                     {/* 概要はごく短い抜粋（スニペット）に留め、本文は配信元へ誘導する */}
                     <div className={`bg-card border border-border rounded-xl ${isEmbedded ? 'p-4' : 'p-6 md:p-8'}`}>
                         <h2 className={`${isEmbedded ? 'text-base mb-2' : 'text-xl mb-4'} font-bold text-foreground`}>概要</h2>
-                        <p className={`text-zinc-700 leading-relaxed whitespace-pre-wrap ${isEmbedded ? 'text-[14px]' : 'text-lg'}`}>
+                        <p
+                            className="text-zinc-700 leading-relaxed whitespace-pre-wrap"
+                            style={{ fontSize: isEmbedded ? 'calc(var(--fs-body) + 1px)' : 'calc(var(--fs-body) + 3px)' }}
+                        >
                             {stripHtml(article.summary).slice(0, 120)}…
                         </p>
-                        <p className="mt-2.5 text-[12px] text-muted-foreground">
+                        <p className="mt-2.5 text-muted-foreground" style={{ fontSize: 'var(--fs-meta)' }}>
                             続きは配信元（{sourceOf(article)}）の元記事でお読みください。
                         </p>
                     </div>
@@ -361,7 +367,7 @@ export function ArticleDetail({
                         </h2>
                         {hasNutrients ? (
                             <>
-                                <p className={`${isEmbedded ? 'text-[12px] mb-3' : 'text-sm mb-6'} text-muted-foreground`}>
+                                <p className={`${isEmbedded ? 'mb-3' : 'mb-6'} text-muted-foreground`} style={{ fontSize: 'var(--fs-meta)' }}>
                                     この記事に含まれる要素を5つの観点で分析しました。
                                 </p>
                                 <div className={`${isEmbedded ? 'h-[240px]' : 'h-[300px]'} w-full`}>
@@ -399,12 +405,12 @@ export function ArticleDetail({
                                         className="p-3 rounded-lg bg-card border border-border flex items-center justify-between hover:bg-secondary transition-colors">
                                         <div className="flex flex-col">
                                             <div className="flex items-center gap-2 mb-1">
-                                                <span className="text-sm text-zinc-700 line-clamp-1">{src.title}</span>
+                                                <span className="text-zinc-700 line-clamp-1" style={{ fontSize: 'var(--fs-title)' }}>{src.title}</span>
                                                 <Badge variant="outline" className="text-[9px] h-4 px-1 bg-accent text-primary border-primary/25">
                                                     {Math.round(src.similarity * 100)}% Match
                                                 </Badge>
                                             </div>
-                                            <span className="text-[10px] text-muted-foreground uppercase">{sourceOf(src)}</span>
+                                            <span className="text-muted-foreground uppercase" style={{ fontSize: 'var(--fs-meta)' }}>{sourceOf(src)}</span>
                                         </div>
                                         <ArrowLeft className="w-4 h-4 text-muted-foreground rotate-180" />
                                     </Link>
@@ -423,8 +429,8 @@ export function ArticleDetail({
                                 {similar.map((src) => (
                                     <Link key={src.id} href={`/article/${src.id}`} onClick={handleRelatedClick(src.id)}
                                         className="group p-4 rounded-xl bg-card border border-border hover:border-primary/30 transition-all">
-                                        <span className="text-xs text-muted-foreground uppercase mb-2 block">{sourceOf(src)}</span>
-                                        <h4 className="text-sm font-medium text-zinc-700 line-clamp-2 group-hover:text-primary transition-colors">
+                                        <span className="text-muted-foreground uppercase mb-2 block" style={{ fontSize: 'var(--fs-meta)' }}>{sourceOf(src)}</span>
+                                        <h4 className="font-medium text-zinc-700 line-clamp-2 group-hover:text-primary transition-colors" style={{ fontSize: 'var(--fs-title)' }}>
                                             {src.title}
                                         </h4>
                                     </Link>
@@ -443,8 +449,8 @@ export function ArticleDetail({
                                 {categoryArticles.map((src) => (
                                     <Link key={src.id} href={`/article/${src.id}`} onClick={handleRelatedClick(src.id)}
                                         className="group p-4 rounded-xl bg-emerald-50/60 border border-emerald-200/60 hover:border-emerald-200 transition-all">
-                                        <span className="text-xs text-muted-foreground uppercase mb-2 block">{sourceOf(src)}</span>
-                                        <h4 className="text-sm font-medium text-zinc-700 line-clamp-2 group-hover:text-emerald-600 transition-colors">
+                                        <span className="text-muted-foreground uppercase mb-2 block" style={{ fontSize: 'var(--fs-meta)' }}>{sourceOf(src)}</span>
+                                        <h4 className="font-medium text-zinc-700 line-clamp-2 group-hover:text-emerald-600 transition-colors" style={{ fontSize: 'var(--fs-title)' }}>
                                             {src.title}
                                         </h4>
                                     </Link>
