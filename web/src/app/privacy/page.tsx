@@ -24,7 +24,7 @@ export default function PrivacyPage() {
 
             <main className="max-w-3xl mx-auto px-5 py-10 space-y-8">
                 <h1 className="text-2xl font-bold tracking-tight">プライバシーポリシー</h1>
-                <p className="text-[13px] text-muted-foreground">最終更新日: 2026年12月20日</p>
+                <p className="text-[13px] text-muted-foreground">最終更新日: 2026年12月21日</p>
 
                 <section className="space-y-3">
                     <h2 className="text-lg font-bold flex items-center gap-2">
@@ -32,15 +32,17 @@ export default function PrivacyPage() {
                     </h2>
                     <p className="text-[15.5px] leading-relaxed text-muted-foreground">
                         OwnNews（以下「本サービス」）は、大学研究室が研究目的で運営するニュースリーダーです。
-                        本サービスは<strong className="text-foreground">「嗜好情報をサーバに置かない」ローカルファースト設計</strong>を
-                        採用しています。ニュースの推薦計算はすべてお使いの端末内で行われ、
-                        あなたがどの記事に関心を持っているかを表す関心ベクトルの生成・利用は端末内で完結します。
+                        本サービスは<strong className="text-foreground">「ニュース配信元に嗜好情報を渡さない」ユーザー側推薦</strong>の設計を
+                        採用しています。ニュースの推薦計算はお使いの端末内で行われ、記事の配信元（CEEK.JP などのニュースソース）が
+                        あなたの関心を把握して推薦を行うことはありません。
+                        端末間の同期には、配信元とは独立した「ユーザー側の中間サーバ」（Supabase）を使います。
+                        この中間サーバは本来ユーザー自身が用意できるもので、現在は研究室が代わりに運用しています。
                     </p>
                 </section>
 
                 <section className="space-y-3">
                     <h2 className="text-lg font-bold flex items-center gap-2">
-                        <Smartphone className="w-5 h-5 text-primary" />端末内にのみ保存されるデータ
+                        <Smartphone className="w-5 h-5 text-primary" />端末内に保存されるデータ
                     </h2>
                     <ul className="text-[15.5px] leading-relaxed text-muted-foreground list-disc pl-5 space-y-1">
                         <li>関心ベクトル（あなたの興味を表す数値表現）</li>
@@ -48,27 +50,31 @@ export default function PrivacyPage() {
                         <li>フィード表示に関する設定</li>
                     </ul>
                     <p className="text-[15.5px] leading-relaxed text-muted-foreground">
-                        これらは端末のブラウザストレージ（IndexedDB）に保存され、運営サーバには送信されません。
+                        これらは端末のブラウザストレージ（IndexedDB）に保存されます。ログインしていない場合は、端末の外には送信されません。
                     </p>
                 </section>
 
                 <section className="space-y-3">
                     <h2 className="text-lg font-bold flex items-center gap-2">
-                        <Database className="w-5 h-5 text-primary" />アカウントに紐付けて保存されるデータ
+                        <Database className="w-5 h-5 text-primary" />ログイン時に中間サーバへ保存されるデータ
                     </h2>
                     <p className="text-[15.5px] leading-relaxed text-muted-foreground">
-                        GoogleアカウントまたはAppleアカウントでログインした場合、複数端末間での同期のために、以下のデータを
-                        運営サーバ（Supabase）に保存します。これらは行レベルセキュリティにより本人のみが
-                        アクセスでき、他のユーザーからは見えません。
+                        GoogleアカウントまたはAppleアカウントでログインした場合、複数端末間での同期と研究のために、以下のデータを
+                        中間サーバ（Supabase、現在は研究室が運用）に保存します。これらは行レベルセキュリティにより本人のみが
+                        アクセスでき、他のユーザーからは見えません。ニュース配信元や第三者の広告・解析サービスには提供しません。
                     </p>
                     <ul className="text-[15.5px] leading-relaxed text-muted-foreground list-disc pl-5 space-y-1">
                         <li>メールアドレス（アカウント識別のため）</li>
-                        <li>閲覧・リアクション履歴（記事ID・操作種別・時刻）</li>
-                        <li>フィード設定（視野の広さ・ジャンルの表示/非表示）</li>
+                        <li>関心ベクトル（端末間で推薦結果をそろえるため）</li>
+                        <li>閲覧・リアクション履歴（記事ID・操作種別・時刻・滞在時間など）</li>
+                        <li>フィード設定（視野の広さ・ジャンルの表示/非表示・ウォッチ中のタグ）</li>
+                        <li>操作ログ（スライダー操作や画面の表示など、操作したという事実。記事の内容や関心ベクトルは含みません）</li>
                     </ul>
                     <p className="text-[15.5px] leading-relaxed text-muted-foreground">
+                        関心ベクトル・設定・閲覧履歴は、「設定」画面のエクスポート機能でいつでもファイルとして手元に書き出し、持ち運ぶことができます。
+                        閲覧・リアクション履歴と操作ログは、情報摂取の多様性に関する研究のために、個人を特定しない形で統計的に分析することがあります。
                         閲覧数・リアクション数は個人を特定できない集計値として全ユーザー共通の
-                        「世間の窓」機能（みんなが読んでいる記事の表示）に利用されます。
+                        「世間の窓」機能（みんなが読んでいる記事の表示）にも利用されます。
                     </p>
                 </section>
 
@@ -100,7 +106,7 @@ export default function PrivacyPage() {
                         </li>
                         <li>
                             <strong className="text-foreground">アカウント・サーバ上データの削除申請:</strong>{' '}
-                            アカウント情報（メールアドレス・閲覧／リアクション履歴・同期設定）の削除を
+                            アカウント情報（メールアドレス・関心ベクトル・閲覧／リアクション履歴・同期設定・操作ログ）の削除を
                             ご希望の場合は、登録メールアドレスから{' '}
                             <a href="mailto:yutaka@arakawa-lab.com?subject=OwnNews%20%E3%82%A2%E3%82%AB%E3%82%A6%E3%83%B3%E3%83%88%E5%89%8A%E9%99%A4%E5%B8%8C%E6%9C%9B" className="text-primary hover:underline">
                                 yutaka@arakawa-lab.com
