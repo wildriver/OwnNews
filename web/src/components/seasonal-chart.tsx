@@ -76,22 +76,22 @@ export function HourlyActivityChart({ data }: HourlyProps) {
                     {total > 0 ? `よく読む時間帯: ${peak.label}時ごろ` : 'いつニュースを読んでいるか'}
                 </CardDescription>
             </CardHeader>
-            <CardContent className="h-[240px]">
+            <CardContent className="h-[230px]">
                 {total === 0 ? (
                     <div className="h-full flex items-center justify-center text-sm text-muted-foreground">
                         まだデータがありません
                     </div>
                 ) : (
                     <ResponsiveContainer width="100%" height="100%">
-                        <BarChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: -16 }}>
-                            <XAxis dataKey="label" {...axisStyle} interval={1} />
+                        <BarChart data={data} margin={{ top: 8, right: 12, bottom: 0, left: -16 }}>
+                            <XAxis dataKey="label" {...axisStyle} minTickGap={14} tickFormatter={(v) => `${v}時`} />
                             <YAxis {...axisStyle} allowDecimals={false} />
                             <Tooltip
                                 contentStyle={tooltipStyle}
                                 cursor={{ fill: '#F0F1EF' }}
                                 labelFormatter={(l) => `${l}時台`}
                             />
-                            <Bar dataKey="count" fill="#0E9F6E" radius={[3, 3, 0, 0]} name="閲覧数" />
+                            <Bar dataKey="count" fill="#0E9F6E" radius={[3, 3, 0, 0]} maxBarSize={24} name="閲覧数" />
                         </BarChart>
                     </ResponsiveContainer>
                 )}

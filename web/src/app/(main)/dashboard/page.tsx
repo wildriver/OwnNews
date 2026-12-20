@@ -104,15 +104,15 @@ export default function DashboardPage() {
     }
 
     return (
-        <div className="min-h-screen bg-background text-foreground p-4 md:p-8">
-            <div className="max-w-7xl mx-auto space-y-8">
-                <header className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-                    <div>
+        <div className="min-h-screen bg-background text-foreground p-4 md:p-6 lg:p-8">
+            <div className="max-w-7xl mx-auto space-y-6">
+                <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+                    <div className="min-w-0">
                         <h1 className="text-xl font-bold tracking-tight">情報的健康</h1>
-                        <p className="text-muted-foreground">あなたの情報摂取バランスと活動履歴（アカウントに同期・集計は端末側）</p>
+                        <p className="text-sm text-muted-foreground">あなたの情報摂取バランスと活動履歴（アカウントに同期・集計は端末側）</p>
                     </div>
 
-                    <div className="flex bg-card border border-border p-1 rounded-lg">
+                    <div className="flex shrink-0 self-start sm:self-auto bg-card border border-border p-1 rounded-lg">
                         {([
                             { id: '7d', label: '1週' },
                             { id: '30d', label: '1月' },
@@ -121,7 +121,7 @@ export default function DashboardPage() {
                             <button
                                 key={p.id}
                                 onClick={() => setPeriod(p.id)}
-                                className={`px-4 py-1.5 text-xs font-medium rounded-md transition-colors ${period === p.id
+                                className={`whitespace-nowrap px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors ${period === p.id
                                     ? 'bg-primary text-white'
                                     : 'text-muted-foreground hover:text-foreground hover:bg-card'
                                     }`}
@@ -132,9 +132,9 @@ export default function DashboardPage() {
                     </div>
                 </header>
 
-                {/* 1. 情報的健康ヒーロー: スコア + ジャンルレーダー + 栄養レーダー */}
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                    <HealthScoreCard stats={healthStats} periodLabel={periodLabel} />
+                {/* 1. 情報的健康ヒーロー: スコア（横長バナー） + ジャンル・栄養レーダー（2列正方形） */}
+                <HealthScoreCard stats={healthStats} periodLabel={periodLabel} />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
                     <HealthRadarInfo distribution={healthStats.category_distribution} label={periodLabel} />
                     <NutrientRadarInfo averages={healthStats.nutrient_averages} />
                 </div>
@@ -143,7 +143,7 @@ export default function DashboardPage() {
                 <MissedNews articles={articles} interactions={interactions} />
 
                 {/* 3. トピック詳細・注目キーワード（クリックで読んだ記事一覧へ） */}
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                     <TopicTreemap
                         distribution={healthStats.medium_distribution}
                         onSelect={(m) => router.push(`/history?cat=${encodeURIComponent(m)}`)}
@@ -155,16 +155,14 @@ export default function DashboardPage() {
                 </div>
 
                 {/* 4. リアクション探索 ＋ あなたvs全体 */}
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-8 items-start">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-start">
                     <ReactionExplorer articles={articles} interactions={interactions} />
                     <CategoryCompare articles={articles} myDistribution={healthStats.category_distribution} />
                 </div>
 
-                {/* 5. 活動・時間帯 */}
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-                    <ActivityBarChart data={activityHistory} />
-                    <HourlyActivityChart data={hourly} />
-                </div>
+                {/* 5. 活動・時間帯（1ブロックずつ横幅いっぱいに表示） */}
+                <ActivityBarChart data={activityHistory} />
+                <HourlyActivityChart data={hourly} />
 
                 {/* 6. 長期向け: 推移・季節・記事母集団 */}
                 <TopicTransitionChart series={healthSeries} />

@@ -21,13 +21,13 @@ export function NutrientRadar({ fact, context, perspective, emotion, immediacy, 
     ]
 
     return (
-        <div className={className} style={{ width: '100%', height: '100%', minHeight: '200px' }}>
+        <div className={className} style={{ width: '100%', height: '100%', minHeight: '180px' }}>
             <ResponsiveContainer width="100%" height="100%">
-                <RadarChart cx="50%" cy="50%" outerRadius="80%" data={data}>
-                    <PolarGrid stroke="#334155" />
+                <RadarChart cx="50%" cy="50%" outerRadius="68%" margin={{ top: 12, right: 24, bottom: 12, left: 24 }} data={data}>
+                    <PolarGrid stroke="#E5E7E3" />
                     <PolarAngleAxis
                         dataKey="subject"
-                        tick={{ fill: '#94a3b8', fontSize: 11 }}
+                        tick={{ fill: '#6E7672', fontSize: 11 }}
                     />
                     <PolarRadiusAxis angle={30} domain={[0, 100]} tick={false} axisLine={false} />
                     <Radar
