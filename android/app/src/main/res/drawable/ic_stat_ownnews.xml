@@ -1,0 +1,23 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Outer "O" ring representing OwnNews balanced news circle -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2.4"
+        android:pathData="M12,3.2 A8.8,8.8 0 1,1 11.99,3.2 Z" />
+    <!-- Inner focus/radar dot -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M12,9.2 A2.8,2.8 0 1,1 11.99,9.2 Z" />
+    <!-- Subtle horizon arc suggesting news/world perspective -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.6"
+        android:strokeLineCap="round"
+        android:pathData="M7.8,15.6 A5.8,5.8 0 0,0 16.2,15.6" />
+</vector>

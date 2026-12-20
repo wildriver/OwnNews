@@ -62,7 +62,7 @@ class DailyNewsWorker(
         )
 
         val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_ownnews)
             .setContentTitle(slot.title)
             .setContentText(slot.body)
             .setAutoCancel(true)

@@ -12,6 +12,15 @@ their own news consumption.
 KEY POINTS FOR REVIEW:
 
 1. Native functionality beyond the web content (Guideline 4.2):
+   - Universal iPhone & iPad app supporting Split View, Slide Over, Stage
+     Manager, and 4-way iPad rotation.
+   - Native dual-pane article reader: external publisher articles open in a
+     dedicated secondary WKWebView (with back/forward, host display, reload,
+     share, open-in-Safari, and close controls) on iPad, or
+     SFSafariViewController on iPhone / modal, with active reading dwell-time
+     tracking fed back to the app's informational health stats.
+   - Tactile haptic feedback (UISelectionFeedbackGenerator /
+     UIImpactFeedbackGenerator) synchronized with 3D News Map zoom tiers.
    - Daily local notifications (5 times a day) scheduled natively via
      UNCalendarNotificationTrigger to encourage balanced news reading.
    - The recommendation engine runs entirely ON-DEVICE: the user's interest
@@ -19,7 +28,9 @@ KEY POINTS FOR REVIEW:
      privacy-by-design architecture is the core research theme of the app.
 
 2. Login:
-   - Google Sign-In and Sign in with Apple are both available.
+   - Native Sign in with Apple (ASAuthorizationController + signInWithIdToken)
+     and Google Sign-In (ASWebAuthenticationSession PKCE flow returning to
+     ownnews://auth/callback) are both available.
    - Reviewers can create an account instantly via Sign in with Apple.
      No demo account is needed.
 
@@ -39,8 +50,12 @@ OwnNewsは大学研究室が開発する非営利のニュースリーダーで�
 自分のニュース摂取を可視化しバランスを取ること——に焦点を当てています。
 
 1. Web内容を超えるネイティブ機能（ガイドライン4.2対応）:
-   毎日5回のローカル通知、端末内で完結する推薦エンジン（関心ベクトルは非送信）
-2. ログイン: Googleログイン と Sign in with Apple の両方を提供。デモアカウントは下記
+   - iPhone / iPad ユニバーサル対応（Split View / Slide Over / Stage Manager / iPad 4方向回転）
+   - ネイティブ2ペイン記事リーダー（iPad は戻る/進む/ドメイン表示/再読込/共有/Safari起動/閉じる付き Secondary WKWebView、iPhone・モーダルは SFSafariViewController）とアクティブ滞在時間計測
+   - 3Dニュース地図のズーム段差に連動した触覚フィードバック（Haptics）
+   - 毎日5回のローカル通知（UNCalendarNotificationTrigger）
+   - 端末内で完結する推薦エンジン（関心ベクトルは非送信）
+2. ログイン: ネイティブ Sign in with Apple と Google OAuth（ASWebAuthenticationSession PKCE → `ownnews://auth/callback`）の両方を提供。デモアカウント不要
 3. 広告なし・トラッキングなし・課金なし（ATTプロンプト非表示の理由）
 4. ニュースは国内主要メディアの公開RSSとCEEK.JPから収集し、出典表示と原文リンクあり
 

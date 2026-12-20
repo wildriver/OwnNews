@@ -14,6 +14,15 @@ val localProps = Properties().apply {
 }
 
 val googleWebClientId = localProps.getProperty("google.webClientId", "").trim()
+val releaseStoreFile = localProps.getProperty("release.storeFile", "").trim()
+val releaseStorePassword = localProps.getProperty("release.storePassword", "").trim()
+val releaseKeyAlias = localProps.getProperty("release.keyAlias", "").trim()
+val releaseKeyPassword = localProps.getProperty("release.keyPassword", "").trim()
+val hasReleaseSigning = releaseStoreFile.isNotEmpty() &&
+    file(releaseStoreFile).isFile &&
+    releaseStorePassword.isNotEmpty() &&
+    releaseKeyAlias.isNotEmpty() &&
+    releaseKeyPassword.isNotEmpty()
 
 fun String.asBuildConfigString(): String {
     val escaped = this.replace("\\", "\\\\").replace("\"", "\\\"")
@@ -22,21 +31,35 @@ fun String.asBuildConfigString(): String {
 
 android {
     namespace = "com.arakawalab.ownnews"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.arakawalab.ownnews"
         minSdk = 26
-        targetSdk = 35
+        targetSdk = 36
         versionCode = 1
         versionName = "1.0.0"
 
         buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", googleWebClientId.asBuildConfigString())
     }
 
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(releaseStoreFile)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

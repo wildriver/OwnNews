@@ -24,7 +24,7 @@ export default function PrivacyPage() {
 
             <main className="max-w-3xl mx-auto px-5 py-10 space-y-8">
                 <h1 className="text-2xl font-bold tracking-tight">プライバシーポリシー</h1>
-                <p className="text-[13px] text-muted-foreground">最終更新日: 2026年8月2日</p>
+                <p className="text-[13px] text-muted-foreground">最終更新日: 2026年12月20日</p>
 
                 <section className="space-y-3">
                     <h2 className="text-lg font-bold flex items-center gap-2">
@@ -57,7 +57,7 @@ export default function PrivacyPage() {
                         <Database className="w-5 h-5 text-primary" />アカウントに紐付けて保存されるデータ
                     </h2>
                     <p className="text-[15.5px] leading-relaxed text-muted-foreground">
-                        Googleアカウントでログインした場合、複数端末間での同期のために、以下のデータを
+                        GoogleアカウントまたはAppleアカウントでログインした場合、複数端末間での同期のために、以下のデータを
                         運営サーバ（Supabase）に保存します。これらは行レベルセキュリティにより本人のみが
                         アクセスでき、他のユーザーからは見えません。
                     </p>
@@ -77,22 +77,43 @@ export default function PrivacyPage() {
                         <Bell className="w-5 h-5 text-primary" />通知
                     </h2>
                     <p className="text-[15.5px] leading-relaxed text-muted-foreground">
-                        iOSアプリの通知は端末内で予約されるローカル通知です（毎日決まった時刻）。
+                        iOS・Androidアプリの通知は端末内で予約されるローカル通知です（毎日決まった時刻）。
                         通知のために端末情報が外部に送信されることはありません。
                         Webブラウザ版のプッシュ通知を有効にした場合は、配信先を示す購読情報
                         （エンドポイントURL・公開鍵）をサーバに保存します。
                     </p>
                 </section>
 
-                <section className="space-y-3">
+                <section id="delete-account" className="space-y-3 scroll-mt-6">
                     <h2 className="text-lg font-bold flex items-center gap-2">
-                        <Trash2 className="w-5 h-5 text-primary" />データの削除
+                        <Trash2 className="w-5 h-5 text-primary" />データの削除・アカウント削除
                     </h2>
                     <p className="text-[15.5px] leading-relaxed text-muted-foreground">
-                        設定画面からローカルデータの全消去ができます。アカウントに紐付くサーバ上のデータの
-                        削除を希望される場合は、下記の窓口までご連絡ください。研究データとして利用する場合は、
-                        個人を特定できない形に匿名化した上で統計的に処理します。
+                        OwnNews（対象アプリ名: <strong className="text-foreground">OwnNews</strong>）の
+                        データ削除方法は以下の通りです。
                     </p>
+                    <ul className="text-[15.5px] leading-relaxed text-muted-foreground list-disc pl-5 space-y-1.5">
+                        <li>
+                            <strong className="text-foreground">端末内データの削除:</strong>{' '}
+                            アプリ内の「設定」画面から、関心ベクトル・記事キャッシュ・表示設定などの
+                            ローカルデータをいつでも即座に全消去できます。
+                        </li>
+                        <li>
+                            <strong className="text-foreground">アカウント・サーバ上データの削除申請:</strong>{' '}
+                            アカウント情報（メールアドレス・閲覧／リアクション履歴・同期設定）の削除を
+                            ご希望の場合は、登録メールアドレスから{' '}
+                            <a href="mailto:yutaka@arakawa-lab.com?subject=OwnNews%20%E3%82%A2%E3%82%AB%E3%82%A6%E3%83%B3%E3%83%88%E5%89%8A%E9%99%A4%E5%B8%8C%E6%9C%9B" className="text-primary hover:underline">
+                                yutaka@arakawa-lab.com
+                            </a>{' '}
+                            宛に件名「OwnNews アカウント削除希望」でご連絡ください。
+                            本人確認のうえ、原則として30日以内にアカウントおよび紐付く個人データを完全に削除します。
+                        </li>
+                        <li>
+                            <strong className="text-foreground">保持される情報:</strong>{' '}
+                            削除後も、個人を特定できない形に匿名化済みの全体集計値（記事ごとの閲覧総数・リアクション総数）のみ
+                            統計データとして保持されます。
+                        </li>
+                    </ul>
                 </section>
 
                 <section className="space-y-3">

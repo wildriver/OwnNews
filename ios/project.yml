@@ -18,8 +18,8 @@ targets:
       path: OwnNews/Info.plist
       properties:
         CFBundleDisplayName: OwnNews
-        CFBundleShortVersionString: "1.0"
-        CFBundleVersion: "1"
+        CFBundleShortVersionString: "1.1"
+        CFBundleVersion: "2"
         UILaunchScreen: {}
         UIRequiresFullScreen: false
         UISupportedInterfaceOrientations:
