@@ -129,7 +129,7 @@ export function NewUiShowcaseVideo() {
                                 if (v.duration > 0) setProgress((v.currentTime / v.duration) * 100)
                             }}
                             onClick={handleTogglePlay}
-                            aria-label="OwnNews 新UI「3Dニュース地図」と「2画面Split」の紹介動画"
+                            aria-label="OwnNews 新UI「3Dニュース地図」の紹介動画"
                             className="w-full h-full object-cover cursor-pointer block"
                         />
 
@@ -193,7 +193,7 @@ export function NewUiShowcaseVideo() {
                     <>
                         <Image
                             src="/lp/new-ui-landscape-poster.jpg"
-                            alt="OwnNews 新UI「3Dニュース地図」と「2画面Split」の紹介動画"
+                            alt="OwnNews 新UI「3Dニュース地図」の紹介動画"
                             width={1280}
                             height={720}
                             priority
@@ -201,7 +201,7 @@ export function NewUiShowcaseVideo() {
                         />
                         <Image
                             src="/lp/new-ui-vertical-poster.jpg"
-                            alt="OwnNews 新UI「3Dニュース地図」と「2画面Split」の紹介動画"
+                            alt="OwnNews 新UI「3Dニュース地図」の紹介動画"
                             width={720}
                             height={1280}
                             priority
@@ -213,7 +213,7 @@ export function NewUiShowcaseVideo() {
 
             <div className="mt-3 flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 text-[12px] text-muted-foreground">
                 <span>
-                    新UI「3Dニュース地図」&amp;「2画面Split」— ズームで深掘り、上下左右で別ジャンルへシームレス移動
+                    新UI「3Dニュース地図」— ズームで深掘り、ドラッグで別ジャンルへシームレス移動
                 </span>
                 {activeVariant && (
                     <button
