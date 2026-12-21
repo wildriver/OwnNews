@@ -73,7 +73,8 @@ export function LocalFeed() {
     const [selectedArticleId, setSelectedArticleId] = useState<string | null>(null)
 
     useEffect(() => {
-        const mq = window.matchMedia('(min-width: 768px)')
+        // 2画面は幅600px以上で有効（Androidの折りたたみ端末を開いた状態は約690px）
+        const mq = window.matchMedia('(min-width: 600px)')
         const update = () => setIsWide(mq.matches)
         update()
         mq.addEventListener('change', update)
