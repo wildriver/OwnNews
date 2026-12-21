@@ -253,6 +253,12 @@ export function AppSidebar({ userEmail }: { userEmail: string }) {
                     </div>
                 </div>
                 <Link
+                    href="/contact"
+                    className="block px-3 pb-0.5 text-[10px] text-muted-foreground/70 hover:text-foreground transition-colors"
+                >
+                    お問い合わせ（連絡先）
+                </Link>
+                <Link
                     href="/about"
                     className="block px-3 pb-0.5 text-[10px] text-muted-foreground/70 hover:text-foreground transition-colors"
                 >

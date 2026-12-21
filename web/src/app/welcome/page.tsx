@@ -269,6 +269,7 @@ export default async function WelcomePage() {
                 <div className="max-w-5xl mx-auto px-5 py-6 flex flex-col sm:flex-row items-center justify-between gap-2 text-[12px] text-muted-foreground">
                     <span>
                         OwnNews — 情報的健康を保つニュースリーダー（研究プロジェクト）
+                        <a href="/contact" className="ml-2 underline hover:text-foreground">お問い合わせ</a>
                         <a href="/about" className="ml-2 underline hover:text-foreground">運営者情報</a>
                         <a href="/algorithm" className="ml-2 underline hover:text-foreground">アルゴリズムの開示</a>
                     </span>

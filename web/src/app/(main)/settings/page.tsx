@@ -10,8 +10,9 @@ import { useState, useEffect, useRef } from 'react'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import {
-    Download, Upload, ShieldCheck, SlidersHorizontal, Brain, RefreshCw, Cloud, LogOut, Bell, LayoutPanelLeft, Type, RotateCcw,
+    Download, Upload, ShieldCheck, SlidersHorizontal, Brain, RefreshCw, Cloud, LogOut, Bell, LayoutPanelLeft, Type, RotateCcw, Mail,
 } from 'lucide-react'
+import Link from 'next/link'
 import { toast } from 'sonner'
 import {
     getAllInteractions, getAllArticles, getKV, setKV, putInteraction,
@@ -668,6 +669,33 @@ export default function SettingsPage() {
                             {syncing ? <RefreshCw className="w-3.5 h-3.5 mr-1.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5 mr-1.5" />}
                             今すぐ同期
                         </Button>
+                    </CardContent>
+                </Card>
+
+                {/* 5. お問い合わせ・運営者情報（Google Play ニュース&雑誌ポリシー: アプリ内に連絡先を明示） */}
+                <Card className="border-border bg-card">
+                    <CardHeader className="pb-3">
+                        <CardTitle className="text-[15px] flex items-center gap-2">
+                            <Mail className="w-4 h-4 text-primary" />
+                            お問い合わせ（連絡先）
+                        </CardTitle>
+                    </CardHeader>
+                    <CardContent className="space-y-2 text-[13px]">
+                        <div>
+                            メール:{' '}
+                            <a href="mailto:yutaka@arakawa-lab.com?subject=OwnNews%20%E3%81%8A%E5%95%8F%E3%81%84%E5%90%88%E3%82%8F%E3%81%9B" className="text-primary hover:underline">
+                                yutaka@arakawa-lab.com
+                            </a>
+                        </div>
+                        <div className="text-muted-foreground text-[12px]">
+                            運営: HumanoPhilic Systems Lab.（荒川研究室・大学の研究プロジェクト）
+                        </div>
+                        <div className="flex flex-wrap gap-x-3 gap-y-1 text-[12px]">
+                            <Link href="/contact" className="text-primary hover:underline">お問い合わせページ</Link>
+                            <Link href="/about" className="text-primary hover:underline">このサービスについて</Link>
+                            <Link href="/privacy" className="text-primary hover:underline">プライバシーポリシー</Link>
+                            <Link href="/algorithm" className="text-primary hover:underline">アルゴリズムの開示</Link>
+                        </div>
                     </CardContent>
                 </Card>
 
