@@ -1,14 +1,14 @@
 import Link from 'next/link'
-import { ArrowLeft, Mail, FlaskConical, Scale, ShieldCheck } from 'lucide-react'
+import { ArrowLeft, Mail, ChartColumn, FlaskConical, Scale, ShieldCheck } from 'lucide-react'
 
 export const runtime = 'edge'
 
 export const metadata = {
     title: 'このサービスについて | OwnNews',
-    description: 'OwnNewsの運営者情報・コンテンツの取り扱い・お問い合わせ窓口',
+    description: 'OwnNewsの運営者情報・利用データの研究利用・コンテンツの取り扱い・お問い合わせ窓口',
 }
 
-// 運営者情報・コンテンツポリシー（公開ページ）。
+// 運営者情報・利用データの研究利用・コンテンツポリシー（公開ページ）。
 // 著作権法47条の5（省令）が求める「問い合わせ窓口の明示」を兼ねる。
 export default function AboutPage() {
     return (
@@ -34,6 +34,29 @@ export default function AboutPage() {
                         <strong className="text-foreground">大学研究室による研究プロジェクト</strong>として運営されています。
                         推薦アルゴリズムをユーザーの側に置き、情報摂取のバランスを本人が把握・制御できる
                         ニュース体験の設計を研究しています。営利を目的としたサービスではありません。
+                    </p>
+                </section>
+
+                <section id="research" className="space-y-3">
+                    <h2 className="text-lg font-bold flex items-center gap-2">
+                        <ChartColumn className="w-5 h-5 text-primary" />利用データの研究利用について
+                    </h2>
+                    <p className="text-[15.5px] leading-relaxed text-muted-foreground">
+                        荒川研究室では、ニュースの読み方や情報摂取の多様性を研究するため、
+                        ログインして利用した際の記事の閲覧履歴、リアクション履歴、操作ログを、
+                        個人を特定しない形で統計的に分析することがあります。
+                        例えば、利用者ごとに読んだ記事のジャンルの割合を集計したり、各機能の利用頻度を調べたりします。
+                    </p>
+                    <p className="text-[15.5px] leading-relaxed text-muted-foreground">
+                        研究成果は、個人を特定できない形にまとめて、学術論文や学会発表などで公表することがあります。
+                        メールアドレスや個々の記事の閲覧履歴をそのまま公表することはありません。
+                    </p>
+                    <p className="text-[15.5px] leading-relaxed text-muted-foreground">
+                        保存するデータや削除の手続きは
+                        <Link href="/privacy" className="text-primary hover:underline">プライバシーポリシー</Link>
+                        をご覧ください。研究利用についてのご質問やご相談は、
+                        <Link href="/contact" className="text-primary hover:underline">お問い合わせ窓口</Link>
+                        までお寄せください。
                     </p>
                 </section>
 
