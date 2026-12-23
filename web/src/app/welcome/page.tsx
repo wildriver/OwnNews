@@ -4,8 +4,9 @@ import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import { Scale, SlidersHorizontal, UserCheck, Salad, ExternalLink, ArrowRight } from 'lucide-react'
 import { AppleLogo } from '@/components/apple-logo'
+import { GooglePlayLogo } from '@/components/google-play-logo'
 import { NewUiShowcaseVideo, StoryPromoVideo } from '@/components/lp-videos'
-import { APP_STORE_URL } from '@/lib/types'
+import { APP_STORE_URL, PLAY_STORE_URL } from '@/lib/types'
 
 export const runtime = 'edge'
 
@@ -92,6 +93,14 @@ export default async function WelcomePage() {
                             className="inline-flex items-center gap-2 text-[15px] font-semibold bg-foreground text-background rounded-xl px-6 py-3 hover:opacity-90 transition-opacity shadow-sm"
                         >
                             <AppleLogo className="w-4 h-4" />iPhoneアプリを入手
+                        </a>
+                        <a
+                            href={PLAY_STORE_URL}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-2 text-[15px] font-semibold bg-foreground text-background rounded-xl px-6 py-3 hover:opacity-90 transition-opacity shadow-sm"
+                        >
+                            <GooglePlayLogo className="w-4 h-4" />Androidアプリを入手
                         </a>
                     </div>
                     <p className="mt-3 text-[12px] text-muted-foreground">
@@ -259,6 +268,14 @@ export default async function WelcomePage() {
                             className="inline-flex items-center gap-2 text-[15px] font-semibold bg-foreground text-background rounded-xl px-6 py-3 hover:opacity-90 transition-opacity shadow-sm"
                         >
                             <AppleLogo className="w-4 h-4" />iPhoneアプリを入手
+                        </a>
+                        <a
+                            href={PLAY_STORE_URL}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-2 text-[15px] font-semibold bg-foreground text-background rounded-xl px-6 py-3 hover:opacity-90 transition-opacity shadow-sm"
+                        >
+                            <GooglePlayLogo className="w-4 h-4" />Androidアプリを入手
                         </a>
                     </div>
                 </section>

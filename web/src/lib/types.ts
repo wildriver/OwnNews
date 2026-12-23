@@ -56,3 +56,6 @@ export const ONBOARDING_CATEGORIES = [
 /** App Store の OwnNews ページ。配信地域が日本のみのため /jp/ を明示する
  *  （地域なしのURLは閲覧地域のストアに解決され、日本国外だと not found になる）。 */
 export const APP_STORE_URL = 'https://apps.apple.com/jp/app/ownnews/id6797190794'
+
+/** Google Play の OwnNews ページ（Android版） */
+export const PLAY_STORE_URL = 'https://play.google.com/store/apps/details?id=com.arakawalab.ownnews'

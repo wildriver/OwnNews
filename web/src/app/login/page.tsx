@@ -6,7 +6,8 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { toast } from 'sonner'
 import { AppleLogo } from '@/components/apple-logo'
-import { APP_STORE_URL } from '@/lib/types'
+import { GooglePlayLogo } from '@/components/google-play-logo'
+import { APP_STORE_URL, PLAY_STORE_URL } from '@/lib/types'
 import {
     isNativeWrapper,
     hasNativeAppleSignIn,
@@ -208,15 +209,27 @@ export default function LoginPage() {
 
                     {/* アプリ内では不要（既にアプリを使っている）ので出さない */}
                     {!isNativeApp && (
-                        <a
-                            href={APP_STORE_URL}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="flex items-center justify-center gap-1.5 text-[12px] text-muted-foreground hover:text-foreground transition-colors border-t border-border pt-4"
-                        >
-                            <AppleLogo className="w-3 h-3" />
-                            iPhoneをお使いの方はアプリ版もあります
-                        </a>
+                        <div className="flex flex-col items-center gap-1.5 text-[12px] text-muted-foreground border-t border-border pt-4">
+                            <span>スマートフォン向けのアプリ版もあります</span>
+                            <div className="flex items-center gap-4">
+                                <a
+                                    href={APP_STORE_URL}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="flex items-center gap-1.5 hover:text-foreground transition-colors"
+                                >
+                                    <AppleLogo className="w-3 h-3" />iPhone
+                                </a>
+                                <a
+                                    href={PLAY_STORE_URL}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="flex items-center gap-1.5 hover:text-foreground transition-colors"
+                                >
+                                    <GooglePlayLogo className="w-3 h-3" />Android
+                                </a>
+                            </div>
+                        </div>
                     )}
 
                     <p className="text-center">
